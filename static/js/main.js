@@ -203,6 +203,9 @@ function block_upload(block, node, mask){
                     else{
                         set_messs_box("错 误", "传输出错，错误代码REG-0X01");
                     }
+                },
+                error: function (request, status, error){
+                    reject(error || status);
                 }
             })
     })
@@ -259,14 +262,18 @@ function check_res_inf(){
     }
 }
 function select_node(nodes_inf, nums, Beginner){
+    if(!Array.isArray(nodes_inf) || nodes_inf.length == 0){
+        return Beginner;
+    }
     for(let j = 0; j < nodes_nums ; j++){
-        if(stored[j].name == Beginner){
+        if(stored[j] && stored[j].name == Beginner){
             stored[j].nums++;
             break;
         }
     }
     for(let i = 0; i < nodes_inf.length; i++){
         for(let j = 0; j < nodes_nums ; j++){
+            if(!stored[j]) continue;
             console.log(stored[j]["name"], nodes_inf[i]["node"]);
             if(stored[j]["name"] == nodes_inf[i]["node"]){
                 if(stored[j]["nums"] == 0 && stored[j].name != Beginner){
@@ -278,13 +285,14 @@ function select_node(nodes_inf, nums, Beginner){
     }
 
     for(let j = 0; j < nodes_nums ; j++){
-        if(stored[j].nums != 0 && check_rate(stored[j], nums)  && stored[j].name != Beginner){
+        if(stored[j] && stored[j].nums != 0 && check_rate(stored[j], nums)  && stored[j].name != Beginner){
             stored[j].nums++;
             return stored[j].name;
         }
     }
 
     for(let j = 0; j < nodes_nums ; j++){
+        if(!stored[j]) continue;
         console.log(stored[j]["name"], nodes_inf[0]["node"]);
         if(stored[j]["name"] == nodes_inf[0]["node"]){
             stored[j]["nums"]++;
@@ -302,7 +310,9 @@ function add_runinf(str){
 }
 function store_inf_reset() {
     Rate = 0.2;
-    for(let i = 0;i<stored.length;i++) stored[i].nums = 0;
+    Object.keys(stored).forEach(function (key){
+        stored[key].nums = 0;
+    });
 }
 function getnext_Beginner(idx, nums, Beginner, mask, flag=true){
     console.log("line 163 get_next:", Beginner, idx, nums);
@@ -340,6 +350,10 @@ function getnext_Beginner(idx, nums, Beginner, mask, flag=true){
                     res = JSON.parse(res);
                     console.log("line 180 res-res:",res);
                     let node = select_node(res, nums, Beginner);
+                    if(!node){
+                        reject("No available storage node");
+                        return;
+                    }
                     console.log("line 182 /cache/cache_" + idx);
                     add_runinf("竞选新存储节点为" + node);
                     block_upload("/cache/cache_" + idx, node, mask);
@@ -481,10 +495,20 @@ function clear_downloads(path="/downloads"){
     }
 }
 function check_downloaded(header, block){
+    if(!downloads[header]){
+        downloads[header] = [];
+    }
     for(let i = 0;i<downloads[header].length;i++){
         if(downloads[header][i] == block) return false;
     }
     return true;
+}
+function create_blob_xhr(){
+    let xhr = $.ajaxSettings.xhr();
+    if(xhr){
+        xhr.responseType = "blob";
+    }
+    return xhr;
 }
 function file_download(fileinf){
     document.getElementById("loader").style.visibility = "visible";
@@ -522,13 +546,14 @@ function methods_switch(header, mask, method, filename, downpath){
 function download_block(url, block, token, header, flag, loc, mask, method, filename, downpath="/downloads"){
     add_runinf("正在下载数据块" + block);
     if(check_downloaded(header, block)){
+        downloads[header].push(block);
         var data = {
             url: url,
             type: "POST",
             xhrFields: {
                 withCredentials: true,
-                responseType: "blob",
             },
+            xhr: create_blob_xhr,
             crossDomain: true,
             data: {
                 "data": JSON.stringify({"code": 0, "block": block}),
@@ -605,8 +630,8 @@ function get_chain(header, loc, mask, method="res", filename="./user_meta.dat", 
             type: "POST",
             xhrFields: {
                 withCredentials: true,
-                responseType: "blob",
             },
+            xhr: create_blob_xhr,
             crossDomain: true,
             data: {
                 "data": JSON.stringify({"code": 0, "block": header}),

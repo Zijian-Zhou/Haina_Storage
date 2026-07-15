@@ -29,6 +29,13 @@ def error_response(code, message, status=400):
     return JsonResponse({"code": code, "mess": message}, status=status)
 
 
+def parse_post_data(request):
+    try:
+        return json.loads(request.POST["data"])
+    except (KeyError, json.JSONDecodeError):
+        return None
+
+
 # template for class
 class test(View):
 
@@ -69,9 +76,14 @@ class find_block(View):
 
     def post(self, request):
         print("re66:", request.POST)
-        res = json.loads(request.POST["data"])
-        block_hash = res["block"]
-        code = int(res["code"])
+        res = parse_post_data(request)
+        if res is None:
+            return error_response(-1, "Invalid request data")
+        try:
+            block_hash = res["block"]
+            code = int(res["code"])
+        except (KeyError, TypeError, ValueError):
+            return error_response(-1, "Invalid block query parameters")
         """
             code: int # the block-ask source address
                 # value:
@@ -125,24 +137,26 @@ class find_block(View):
         loc = None
         for i in nodes:
             if i.is_alive == 1 and i.name != SELF_NAME:
-                req = requests.get(url % i.name)
-                token = json.loads(req.content)
-                token = token["token"]
-                if str(req.status_code) == "200":
-                    req = requests.post(url % i.name, {"csrfmiddlewaretoken": token,
-                                                       "data": json.dumps({"block": block_hash, "code": 0})})
-                    if str(req.status_code) == "200":
-                        res = json.loads(req.content)
-                        code = res["code"]
-                        if code == 1:
-                            flag = True
-                            loc = i.name
-                        else:
-                            continue
-                    else:
+                try:
+                    req = requests.get(url % i.name, timeout=3)
+                    if req.status_code != 200:
+                        print(req.content)
                         continue
-                else:
-                    print(req.content)
+                    token = json.loads(req.content)["token"]
+                    req = requests.post(
+                        url % i.name,
+                        {"csrfmiddlewaretoken": token, "data": json.dumps({"block": block_hash, "code": 0})},
+                        timeout=3,
+                    )
+                    if req.status_code != 200:
+                        continue
+                    res = json.loads(req.content)
+                except (requests.RequestException, KeyError, json.JSONDecodeError):
+                    continue
+                if res.get("code") == 1:
+                    flag = True
+                    loc = i.name
+                    break
         return flag, loc
 
 
@@ -153,9 +167,14 @@ class find_block_network(View):
         return HttpResponse(json.dumps({"token": token}))
 
     def post(self, request):
-        res = json.loads(request.POST["data"])
+        res = parse_post_data(request)
+        if res is None:
+            return error_response(-1, "Invalid request data")
         print(res)
-        code = int(res["code"])
+        try:
+            code = int(res["code"])
+        except (KeyError, TypeError, ValueError):
+            return error_response(-1, "Invalid operation code")
         """
             code: option code (int)
                 # value:
@@ -164,7 +183,10 @@ class find_block_network(View):
                         return 1 # exist
         """
         if code == 0:
-            hash = res["block"]
+            try:
+                hash = res["block"]
+            except KeyError:
+                return error_response(-1, "Missing block")
             dbi = Block_file_map.objects.filter(hash=hash)
             if dbi.count() == 1:
                 return HttpResponse(json.dumps({"code": 1}))
@@ -227,9 +249,12 @@ class upload(View):
                 json.dumps({"code": 0, "token": timestamp, "checksum": get_hash}))
         elif code == 1:
             # try:
-            sm3c = sm3()
-            token = res["token"]
-            get_hash = res["check_sum"]
+            try:
+                sm3c = sm3()
+                token = res["token"]
+                get_hash = res["check_sum"]
+            except KeyError:
+                return error_response(-1, "Missing check parameters")
             file_path = os.path.join(CACHE_LOC, token)
             """
                 return: code (int)
@@ -314,8 +339,13 @@ class election(View):
 
     def post(self, request):
         print(request.POST)
-        res = json.loads(request.POST["data"])
-        code = res["code"]
+        res = parse_post_data(request)
+        if res is None:
+            return error_response(-1, "Invalid request data")
+        try:
+            code = int(res["code"])
+        except (KeyError, TypeError, ValueError):
+            return error_response(-1, "Invalid operation code")
         """
             code: the option code
                 # value:
@@ -323,12 +353,17 @@ class election(View):
                     1: participate in a election
         """
         if code == 0:
+            if "size" not in res:
+                return error_response(-1, "Missing election size")
             cmp = campaigm()
             res = cmp.campaign(res["size"])
             return HttpResponse(json.dumps(res))
         elif code == 1:
             freespace = self.get_free_space_mb(CACHE_LOC)
-            size = res["size"]
+            try:
+                size = res["size"]
+            except KeyError:
+                return error_response(-1, "Missing election size")
             if size < freespace:
                 return HttpResponse(json.dumps({"acceptance": 1, "space": freespace}))
             return HttpResponse(json.dumps({"acceptance": 0}))
@@ -360,8 +395,13 @@ class nodes(View):
             return HttpResponse(json.dumps({"token": token}))
 
     def post(self, request, op_name=""):
-        res = json.loads(request.POST["data"])
-        code = res["code"]
+        res = parse_post_data(request)
+        if res is None:
+            return error_response(-1, "Invalid request data")
+        try:
+            code = int(res["code"])
+        except (KeyError, TypeError, ValueError):
+            return error_response(-1, "Invalid operation code")
         """
             code : option code (int)
                 # value:

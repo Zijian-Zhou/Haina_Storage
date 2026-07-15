@@ -1,4 +1,4 @@
-var struction = null;
+﻿var struction = null;
 var guider = {cur: null, super: null};
 var capacity_chart = null;
 var file_container = document.getElementById("files-list");
@@ -1416,7 +1416,7 @@ function ready_rename(id){
             ren_obj = struction.fs[i].id;
         }
     }
-    if(flag = true){
+    if(flag === true){
         document.getElementById("rename-box").style.visibility = "visible";
         document.getElementById("new-name-input").value = item.name;
     }else{
@@ -1466,32 +1466,34 @@ function ready_del_file(idn, update=false){
             }
         }
         if(hash != null && mask != null){
-            document.getElementById("loader-inf").innerText = "正在删除文件" + file.name + "... ...";
+            document.getElementById("loader-inf").innerText = "Deleting file " + file.name + "... ...";
             document.getElementById("loader").style.visibility = "visible";
             rm_file(hash, mask, update).then(() => {
                 resolve();
             })
         }else{
-            add_runinf("所删数据映射发生错误!\n文件ID:"+idn);
-            set_messs_box("错误", "所删数据映射发生错误!\n文件ID:"+idn)
+            add_runinf("Delete mapping error\nfile ID:"+idn);
+            set_messs_box("Error", "Delete mapping error\nfile ID:"+idn);
+            resolve();
         }
     })
 }
 function delete_folder(idn, update=true){
     return new Promise(async resolve => {
         console.log(idn);
-        for(let i = 0;i<struction.fs.length;i++){
-            if(struction.fs[i].father == idn){
-                if(struction.fs[i].type == "D"){
-                    delete_folder(struction.fs[i].id, false).then(() => {
-
-                    })
-                }else{
-                    Module.FS.mkdir("/" + struction.fs[i].first);
-                    ready_del_file(struction.fs[i].id, true).then(() => {
-
-                    })
+        const children = struction.fs.filter(function (item){
+            return item.father == idn;
+        });
+        for(let i = 0;i<children.length;i++){
+            if(children[i].type == "D"){
+                await delete_folder(children[i].id, false);
+            }else{
+                try{
+                    Module.FS.mkdir("/" + children[i].first);
+                }catch(e){
+                    console.log(e);
                 }
+                await ready_del_file(children[i].id, true);
             }
         }
         for(let i = 0;i<struction.fs.length;i++){
@@ -1514,3 +1516,4 @@ function delete_folder(idn, update=true){
         resolve();
     })
 }
+
