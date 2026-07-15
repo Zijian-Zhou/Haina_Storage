@@ -36,6 +36,7 @@ CSRF_TOKEN_LENGTH = 2 * CSRF_SECRET_LENGTH
 CSRF_ALLOWED_CHARS = string.ascii_letters + string.digits
 CSRF_SESSION_KEY = '_csrftoken'
 MISTAKE_HASH = "0000000000000000000000000000000000000000000000000000000000000000"
+MAX_STORED_CSRF_TOKENS = 5000
 
 
 def get_updated_csrf_trusted_origins():
@@ -107,6 +108,9 @@ def get_token(request):
     else:
         ip = request.META.get("REMOTE_ADDR")
     Csrf_token.objects.create(value=value, hash=hash, loc=ip, path=request.path)
+    overflow = list(Csrf_token.objects.order_by("-id").values_list("id", flat=True)[MAX_STORED_CSRF_TOKENS:])
+    if overflow:
+        Csrf_token.objects.filter(id__in=overflow).delete()
     return value
 
     """if "CSRF_COOKIE" not in request.META:

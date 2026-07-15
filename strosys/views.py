@@ -10,6 +10,7 @@ import time
 import asyncio
 
 from django.http import HttpResponse
+from django.http import JsonResponse
 from django.shortcuts import render
 from django.views import View
 import requests
@@ -22,6 +23,10 @@ import base64
 
 # Create your views here.
 MISTAKE_HASH = "0000000000000000000000000000000000000000000000000000000000000000"
+
+
+def error_response(code, message, status=400):
+    return JsonResponse({"code": code, "mess": message}, status=status)
 
 
 # template for class
@@ -174,8 +179,11 @@ class upload(View):
             return HttpResponse(json.dumps({"token": token}))
 
     def post(self, request, op_name=""):
-        res = json.loads(request.POST["data"])
-        code = res["code"]
+        try:
+            res = json.loads(request.POST["data"])
+            code = res["code"]
+        except (KeyError, json.JSONDecodeError):
+            return error_response(-1, "Invalid request data")
         """
             code: int # the block upload method
                 # value:
@@ -196,6 +204,7 @@ class upload(View):
                 while timestamp == MISTAKE_HASH and mis < 10:
                     timestamp = sm3c.cal_sm3(timestamp)
                     mis += 1
+                os.makedirs(CACHE_LOC, exist_ok=True)
                 file_path = os.path.join(CACHE_LOC, timestamp)
                 with open(file_path, "wb") as f:
                     for i in block:
@@ -207,10 +216,13 @@ class upload(View):
                             0: Block transfered successfully
                             1: Process Damaged
                 """
-            except:
-                return HttpResponse(json.dumps({"code": 1}))
+            except (KeyError, json.JSONDecodeError, OSError, TypeError, ValueError) as e:
+                return error_response(1, "Block transfer failed: %s" % e)
             get_hash = sm3().get_block_hash(file_path)
-            Block_file_map.objects.create(hash=get_hash, path=file_path, token=request.POST["execution-token"])
+            try:
+                Block_file_map.objects.create(hash=get_hash, path=file_path, token=request.POST["execution-token"])
+            except KeyError:
+                return error_response(1, "Missing execution token")
             return HttpResponse(
                 json.dumps({"code": 0, "token": timestamp, "checksum": get_hash}))
         elif code == 1:
@@ -256,16 +268,19 @@ class campaigm:
 
     def vote(self, i, size):
         url = "http://%s/election/"
-        ans = requests.get(url % i.name)
-        cookies = ans.cookies
-        token = json.loads(ans.content)['token']
-        data = {"csrfmiddlewaretoken": token, "data": json.dumps({"code": 1, "size": size})}
-        print(data)
-        start_time = time.time()
-        ans = requests.post(url % i.name, data=data, cookies=cookies)
-        recv_time = time.time()
-        print("ans", ans)
-        ans = json.loads(ans.content)
+        try:
+            ans = requests.get(url % i.name, timeout=3)
+            cookies = ans.cookies
+            token = json.loads(ans.content)['token']
+            data = {"csrfmiddlewaretoken": token, "data": json.dumps({"code": 1, "size": size})}
+            print(data)
+            start_time = time.time()
+            ans = requests.post(url % i.name, data=data, cookies=cookies, timeout=3)
+            recv_time = time.time()
+            print("ans", ans)
+            ans = json.loads(ans.content)
+        except (requests.RequestException, KeyError, json.JSONDecodeError):
+            return
         if ans["acceptance"] == 1:
             rtt = recv_time - start_time
             space = float(ans["space"]) / (1024 * 1024 * 1024)
@@ -276,14 +291,7 @@ class campaigm:
             self.res.append({"node": i.name, "value": value})
 
     def sort(self):
-        if len(self.res) == 1:
-            return self.res
-        for i in range(len(self.res)):
-            for j in range(len(self.res)):
-                print(j, len(self.res))
-                if j < len(self.res) and self.res[j] < self.res[j + 1]:
-                    self.res[j], self.res[j + 1] = self.res[j + 1], self.res[j]
-        return self.res
+        return sorted(self.res, key=lambda item: item["value"], reverse=True)
 
     def campaign(self, size):
 
@@ -385,9 +393,15 @@ class download(View):
 
     def post(self, request):
         print(request.POST)
-        data = json.loads(request.POST["data"])
+        try:
+            data = json.loads(request.POST["data"])
+        except (KeyError, json.JSONDecodeError):
+            return error_response(-1, "Invalid request data")
         print(data)
-        code = int(data["code"])
+        try:
+            code = int(data["code"])
+        except (KeyError, TypeError, ValueError):
+            return error_response(-1, "Invalid operation code")
         """
             code: option code:
                 #value 0:
@@ -395,10 +409,16 @@ class download(View):
                     return the corresponding block of the hash
         """
         if code == 0:
-            block = Block_file_map.objects.get(hash=data["block"])
+            try:
+                block = Block_file_map.objects.get(hash=data["block"])
+            except (KeyError, Block_file_map.DoesNotExist):
+                return error_response(2, "Block does not exist", status=404)
             path = block.path
-            with open(path, "rb") as f:
-                buf = f.read()
+            try:
+                with open(path, "rb") as f:
+                    buf = f.read()
+            except OSError:
+                return error_response(3, "Block file is unavailable", status=404)
             response = HttpResponse(buf, content_type='application/octet-stream')
             response["processData"] = "false"
             return response
@@ -412,12 +432,18 @@ class delete_block(View):
 
     def post(self, request):
         print(request.POST)
-        data = json.loads(request.POST["data"])
-        code = int(data["code"]);
+        try:
+            data = json.loads(request.POST["data"])
+            code = int(data["code"])
+        except (KeyError, json.JSONDecodeError, TypeError, ValueError):
+            return error_response(-1, "Invalid request data")
         if code == 0:
             print("get in")
-            block = data["block"]
-            execution = sm3().cal_sm3(data["execution"])
+            try:
+                block = data["block"]
+                execution = sm3().cal_sm3(data["execution"])
+            except KeyError:
+                return error_response(-1, "Missing delete parameters")
             cnt = 0;
             while execution == MISTAKE_HASH and cnt < 20:
                 execution = sm3().cal_sm3(data["execution"])
@@ -427,11 +453,15 @@ class delete_block(View):
         return HttpResponse(json.dumps({"code": 1}))
 
     def delete_block_phy(self, hash, execution):
-        blockinf = Block_file_map.objects.get(hash=hash)
+        try:
+            blockinf = Block_file_map.objects.get(hash=hash)
+        except Block_file_map.DoesNotExist:
+            return False
         print(blockinf.token, execution, str(blockinf.token) == str(execution))
         if str(blockinf.token) == str(execution):
             try:
-                os.remove(blockinf.path)
+                if os.path.exists(blockinf.path):
+                    os.remove(blockinf.path)
                 blockinf.delete()
                 return True
             except BaseException as e:
