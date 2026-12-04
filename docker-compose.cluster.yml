@@ -1,0 +1,79 @@
+# Three storage nodes for local testing.
+#
+#   HNS_HOST_IP=<this machine's LAN IP> docker compose -f docker-compose.cluster.yml up -d --build
+#
+# Node names are <HNS_HOST_IP>:8001..8003. Browsers and the nodes themselves
+# both reach every node through these names (nodes call each other over HTTP),
+# so they must not be "localhost". Open http://<HNS_HOST_IP>:8001/ to start.
+# All three nodes share one MySQL server, each with its own database.
+
+x-node: &node
+  image: hns-node:latest
+  # Built once by node1; node2/node3 reuse the image.
+  pull_policy: never
+  restart: unless-stopped
+  depends_on:
+    db:
+      condition: service_healthy
+
+x-node-env: &node-env
+  HNS_DB_HOST: db
+  HNS_DB_PORT: 3306
+  HNS_DB_USER: root
+  HNS_DB_PASSWORD: ${HNS_DB_PASSWORD:-root}
+  HNS_NODES: ${HNS_HOST_IP:?set HNS_HOST_IP to this machine's LAN IP}:8001,${HNS_HOST_IP}:8002,${HNS_HOST_IP}:8003
+  DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-change-me}
+  DJANGO_DEBUG: ${DJANGO_DEBUG:-1}
+
+services:
+  db:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${HNS_DB_PASSWORD:-root}
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    volumes:
+      - cluster-mysql:/var/lib/mysql
+      - ./docker/mysql-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  node1:
+    <<: *node
+    build: .
+    ports: ["8001:8000"]
+    environment:
+      <<: *node-env
+      HNS_DB_NAME: hns1
+      HNS_SELF_NAME: ${HNS_HOST_IP}:8001
+    volumes: ["node1-blocks:/app/blocks", "node1-cache:/app/cache"]
+
+  node2:
+    <<: *node
+    ports: ["8002:8000"]
+    environment:
+      <<: *node-env
+      HNS_DB_NAME: hns2
+      HNS_SELF_NAME: ${HNS_HOST_IP}:8002
+    volumes: ["node2-blocks:/app/blocks", "node2-cache:/app/cache"]
+
+  node3:
+    <<: *node
+    ports: ["8003:8000"]
+    environment:
+      <<: *node-env
+      HNS_DB_NAME: hns3
+      HNS_SELF_NAME: ${HNS_HOST_IP}:8003
+    volumes: ["node3-blocks:/app/blocks", "node3-cache:/app/cache"]
+
+volumes:
+  cluster-mysql:
+  node1-blocks:
+  node1-cache:
+  node2-blocks:
+  node2-cache:
+  node3-blocks:
+  node3-cache:

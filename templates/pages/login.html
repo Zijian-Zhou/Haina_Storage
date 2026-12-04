@@ -2,71 +2,90 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>海纳存储 HNS</title>
-    <style>
-        html{
-            width: 100%;
-            height: 100%;
-        }
-        body{
-            width: 100%;
-            height: 100%;
-            margin: 0;
-            background: no-repeat center 0px;
-            background-image: linear-gradient(45deg, #0d1117, #0d111700), url({% static "img/login.jpg" %});
-            background-size: 100% 100%;
-        }
-    </style>
+    <script src="{% static "js/i18n.js" %}?v=10"></script>
     <script src="{% static "js/jquery.js" %}"></script>
-    <script src="{% static "js/main.js" %}"></script>
+    <script src="{% static "js/main.js" %}?v=10"></script>
     <script src="{% static "js/echarts.min.js" %}"></script>
-    <link rel="stylesheet" href="{% static "css/login.css" %}">
     <link rel="stylesheet" href="{% static "css/font-awesome.css" %}">
     <link rel="stylesheet" href="{% static "css/loaders.css" %}">
+    <link rel="stylesheet" href="{% static "css/login.css" %}?v=10">
+    <link rel="stylesheet" href="{% static "css/disk.css" %}?v=10">
 </head>
 <body>
     <div class="mask" id="mask">
+        <div class="top-controls">
+            <button type="button" class="icon-pill lang-bt" id="lang-bt" data-i18n-attr='{"title":"切换语言"}'><i class="fa fa-globe" aria-hidden="true"></i><span data-i18n="LANG_NAME">English</span></button>
+            <button type="button" class="icon-pill theme-bt" id="theme-bt"><i class="fa fa-sun-o" aria-hidden="true"></i></button>
+        </div>
+        <footer class="login-footer">
+            <span>© 2023–{% now "Y" %} <span data-i18n="海纳存储">Haina Storage</span></span><span class="sep">·</span>
+            <a class="gh-link" href="https://github.com/Zijian-Zhou/Haina_Storage" target="_blank" rel="noopener noreferrer" title="GitHub"><i class="fa fa-github" aria-hidden="true"></i>Powered by Haina_Storage</a>
+        </footer>
         <div class="login-box">
-            <div class="login-title">
-                <b>海 纳 存 储</b>
-            </div>
-            <div class="input-box">
-                <div class="input-item">
-                    <div class="tips">请输入用户名</div>
-                    <input id="user-name" type="text">
+            <section class="login-hero">
+                <div class="orbit" aria-hidden="true"></div>
+                <div class="brand">
+                    <div class="brand-mark"><i class="fa fa-cube" aria-hidden="true"></i></div>
+                    <span class="brand-cn" data-i18n="海纳存储">Haina Storage</span>
                 </div>
-                <div class="input-item">
-                    <div class="tips">请输入密码</div>
-                    <input id="pwd" type="password">
+            </section>
+            <section class="login-form">
+                <div class="form-head">
+                    <h2 data-i18n="身份验证">Sign in</h2>
+                    <p data-i18n="登录以访问你的加密存储">Access your encrypted vault</p>
                 </div>
-            </div>
-            <div class="botton-box">
-                <div class="loginbt" id="login-bt">登录</div>
-                <div class="loginbt" id="register-bt" >注册</div>
-            </div>
+                <label class="field">
+                    <input id="user-name" type="text" placeholder=" " autocomplete="username" spellcheck="false">
+                    <i class="fa fa-user-o" aria-hidden="true"></i>
+                    <span data-i18n="用户名">Username</span>
+                </label>
+                <label class="field">
+                    <input id="pwd" type="password" placeholder=" " autocomplete="current-password">
+                    <i class="fa fa-key" aria-hidden="true"></i>
+                    <span data-i18n="密码">Password</span>
+                </label>
+                <p class="field-hint" data-i18n="密码至少 8 位字符">At least 8 characters</p>
+                <div class="botton-box">
+                    <button type="button" class="hns-btn primary" id="login-bt"><i class="fa fa-sign-in" aria-hidden="true"></i><span data-i18n="登录">Sign in</span></button>
+                    <button type="button" class="hns-btn" id="register-bt"><i class="fa fa-user-plus" aria-hidden="true"></i><span data-i18n="注册">Register</span></button>
+                </div>
+                <div class="node-status">
+                    <span class="dot" id="node-dot"></span>
+                    <span id="node-status">Probing storage nodes…</span>
+                </div>
+            </section>
         </div>
     </div>
     <div class="dialog" id="dialog">
         <div class="mess-box">
-            <div class="mess-title" id="mess-title">标题</div>
-            <div class="mess-content" id="mess-content"><p id="inf">some inf</p></div>
+            <div class="mess-title" id="mess-title"></div>
+            <div class="mess-content" id="mess-content"><p id="inf"></p></div>
             <div class="mess-button" id="mess-button">
-                <div class="mess-bt" id="mess-comfirm">确认</div>
+                <div class="mess-bt" id="mess-comfirm">OK</div>
             </div>
-
         </div>
     </div>
     <div class="loader" id="loader">
         <div class="loading" id="loading-mask">
             <div class="loader-dis">
                 <div class="loader-inner pacman"><div></div><div></div><div></div><div></div><div></div></div>
-                <p id="loader-inf">身份信息获取中 ... ...</p>
+                <p id="loader-inf"></p>
             </div>
         </div>
     </div>
     <input type="hidden" name="csrfmiddlewaretoken" value="{{ d_csrf_token }}">
-    <script src="/static/js/pre.js"></script>
-    <script src="{% static "js/show_disk_inf.js" %}"></script>
+    <script>
+        // Bump the version here and in the pre.js URL below with every rebuild
+        // of pre.js/pre.wasm, so browsers never mix a cached build with this one.
+        var Module = {
+            locateFile: function (path) { return "/static/js/" + path + "?v=2"; }
+        };
+    </script>
+    <script src="/static/js/pre.js?v=2"></script>
+    <script src="{% static "js/show_disk_inf.js" %}?v=10"></script>
+    <script src="{% static "js/hns_ui.js" %}?v=10"></script>
     <script>
         var reader = new FileReader();
         var Rate = 0.2;
@@ -79,7 +98,7 @@
         var pre_init = Module.cwrap('init', null, ["string", 'number']);
         var pre_init_res = Module.cwrap('init_res', null, ["string", 'number', "number", "string"]);
         var get_pointers = Module.cwrap('get_pdomain', ['number'], ['string', 'number']);
-        var decrypt_file = Module.cwrap('decrypt', null, ['string', 'string', 'string'])
+        var decrypt_file = Module.cwrap('decrypt', 'number', ['string', 'string', 'string'])
         var remove = Module.cwrap('remove', ['number'], ['string']);
         $( document ).ready(function (){
             $.ajax({
@@ -92,7 +111,9 @@
                         stored[i] = {"name": res[i], "nums": 0};
                     }
                     nodes_nums = res.nums;
-                }
+                    set_node_status(res.nums);
+                },
+                error: function (){ set_node_status(-1); }
             })
         })
     </script>
@@ -107,8 +128,13 @@
             $("#pwd").keyup(function(){
                 checklenth("pwd");
             })
+            if(node_status_nums === null) document.getElementById("node-status").innerText = _t("正在探测存储节点…");
+            $("#lang-bt").click(function(){ open_lang_menu(this); })
+            $("#theme-bt").click(toggle_theme)
+            $("#user-name, #pwd").keydown(function(e){
+                if(e.key === "Enter") login_status();
+            })
         })
     </script>
-    <link rel="stylesheet" href="{% static "css/disk.css" %}">
 </body>
 </html>

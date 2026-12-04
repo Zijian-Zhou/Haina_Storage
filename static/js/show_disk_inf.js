@@ -6,47 +6,79 @@ var dropzone = document.getElementById('up-area');
 var getin_list = [];
 var trans_list = new DataTransfer();
 var ren_obj = 0;
+// Categorical slots validated against the panel surface (#0a1224) for
+// lightness, chroma, CVD and normal-vision separation of adjacent slices.
+// Past 7 items the smallest fold into a neutral "其他" slice.
+var CAPACITY_COLORS = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef"];
+var CAPACITY_OTHER = "#5b6785";
+// Light-surface steps of the same seven hues (validated on #ffffff; four sit
+// under 3:1 contrast, so the legend and tooltips always name every slice).
+var CAPACITY_COLORS_LIGHT = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2"];
+var CAPACITY_OTHER_LIGHT = "#a3acbf";
+function css_var(name){ return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+// Point the chart's text, gaps and palette at the active theme.
+function theme_chart(){
+    let light = HNS_THEME === "light";
+    capacity_option.color = light ? CAPACITY_COLORS_LIGHT : CAPACITY_COLORS;
+    capacity_option.title.textStyle.color = css_var("--text");
+    capacity_option.title.subtextStyle.color = css_var("--text-3");
+    capacity_option.legend.textStyle.color = css_var("--text-2");
+    capacity_option.legend.pageTextStyle.color = css_var("--text-2");
+    capacity_option.legend.pageIconColor = css_var("--cyan");
+    capacity_option.tooltip.backgroundColor = css_var("--panel-solid");
+    capacity_option.tooltip.borderColor = css_var("--line-hi");
+    capacity_option.tooltip.textStyle.color = css_var("--text");
+    capacity_option.graphic[0].style.fill = css_var("--text");
+    capacity_option.graphic[1].style.fill = css_var("--text-3");
+    capacity_option.series[0].itemStyle.borderColor = css_var("--panel-solid");
+}
 var capacity_option = {
+  color: CAPACITY_COLORS,
   title: {
-    text: '当前文件夹容量分布',
-    subtext: '已用容量100MB',
-    textStyle: {
-        color: "white",
-        fontFamily:'sans-serif'
-    },
-    subtextStyle: {
-        color: "white",
-        fontFamily:'sans-serif'
-    },
-    left: 'center'
+    text: _t('容量分布'),
+    subtext: _t('当前文件夹'),
+    left: 16,
+    top: 14,
+    textStyle: { color: "#e3ecff", fontSize: 13, fontWeight: 600, fontFamily: "Segoe UI, Microsoft YaHei, sans-serif" },
+    subtextStyle: { color: "#5d6b8f", fontSize: 11, fontFamily: "Consolas, monospace" }
   },
   tooltip: {
-    trigger: 'item'
+    trigger: 'item',
+    backgroundColor: 'rgba(7,13,28,0.95)',
+    borderColor: 'rgba(86,200,255,0.42)',
+    textStyle: { color: '#e3ecff', fontSize: 12 },
+    formatter: function (p) { return p.marker + p.name + '<br/>' + convert_unit(p.value) + ' · ' + p.percent + '%'; }
   },
+  legend: {
+    type: 'scroll',
+    bottom: 10,
+    left: 'center',
+    itemWidth: 10,
+    itemHeight: 10,
+    icon: 'roundRect',
+    textStyle: { color: '#93a3c8', fontSize: 11 },
+    pageTextStyle: { color: '#93a3c8' },
+    pageIconColor: '#2ee6ff',
+    pageIconInactiveColor: '#5d6b8f'
+  },
+  graphic: [{
+    type: 'text', left: 'center', top: '44%',
+    style: { text: '', fill: '#e3ecff', font: '600 18px Consolas, monospace', textAlign: 'center' }
+  }, {
+    type: 'text', left: 'center', top: '53%',
+    style: { text: _t('已用容量'), fill: '#5d6b8f', font: '11px Microsoft YaHei, sans-serif', textAlign: 'center' }
+  }],
   series: [
     {
       type: 'pie',
-      radius: '50%',
-      label: {
-        normal: {
-           position: 'inner',
-           show : false
-        }
-      },
-      data: [
-        { value: 1048, name: '文件夹1' },
-        { value: 735, name: '文件夹2' },
-        { value: 580, name: '文件1' },
-        { value: 484, name: '文件2' },
-        { value: 300, name: '文件3' }
-      ],
-      emphasis: {
-        itemStyle: {
-          shadowBlur: 10,
-          shadowOffsetX: 0,
-          shadowColor: 'rgba(0, 0, 0, 0.5)'
-        }
-      }
+      radius: ['52%', '70%'],
+      center: ['50%', '50%'],
+      avoidLabelOverlap: true,
+      label: { show: false },
+      labelLine: { show: false },
+      itemStyle: { borderColor: '#0a1224', borderWidth: 2, borderRadius: 4 },
+      emphasis: { scale: true, scaleSize: 5 },
+      data: []
     }
   ]
 };
@@ -54,26 +86,47 @@ function remove_div(idn){
     var tar = document.getElementById(idn);
     tar.remove();
 }
+function init_top_left(){
+    let outer = create_div("", "left");
+    outer.innerHTML = "<div class=\"brand\"><div class=\"brand-mark\"><i class=\"fa fa-cube\" aria-hidden=\"true\"></i></div>"
+        + "<div class=\"brand-text\"><span class=\"brand-cn\">" + i18n_span("海纳存储") + "</span><span class=\"brand-en\">HNS</span></div></div>";
+    return outer;
+}
 function init_top_center(){
     let outer = create_div("", "center");
-    let temp = create_div("", "title");
-    temp.innerHTML = "<b>海 纳 存 储</b>&emsp;-&emsp;H&emsp;N&emsp;S";
+    let nodes = (typeof nodes_nums === "number") ? nodes_nums : 0;
+    let temp = create_div("", "status-pill");
+    temp.innerHTML = "<span class=\"dot " + (nodes > 0 ? "on" : "off") + "\"></span>" + i18n_span("{0} 个存储节点在线", [nodes]);
+    outer.appendChild(temp);
+    temp = create_div("", "status-pill");
+    temp.innerHTML = "<i class=\"fa fa-lock\" aria-hidden=\"true\"></i>" + i18n_span("SM4-CTR 端到端加密");
     outer.appendChild(temp);
     return outer;
 }
 function init_top_right(){
     let outer = create_div("", "right");
     let temp = create_div("search-bt", "op-item");
-    temp.innerHTML = "<i class=\"fa fa-search\" aria-hidden=\"true\">搜索</i>";
+    temp.innerHTML = "<i class=\"fa fa-search\" aria-hidden=\"true\"></i>" + i18n_span("搜索");
+    outer.appendChild(temp);
+    temp = create_div("settings-bt", "op-item");
+    i18n_attr(temp, "title", "设置中心：用户管理、存储管理、User Meta");
+    temp.innerHTML = "<i class=\"fa fa-cog\" aria-hidden=\"true\"></i>" + i18n_span("设置");
+    outer.appendChild(temp);
+    temp = create_div("lang-bt-desk", "op-item lang-bt");
+    i18n_attr(temp, "title", "切换语言");
+    temp.innerHTML = "<i class=\"fa fa-globe\" aria-hidden=\"true\"></i>" + i18n_span("LANG_NAME");
+    outer.appendChild(temp);
+    temp = create_div("theme-bt-desk", "op-item theme-bt");
+    temp.innerHTML = "<i class=\"fa fa-sun-o\" aria-hidden=\"true\"></i>";
     outer.appendChild(temp);
     temp = create_div("logout-bt", "op-item");
-    temp.innerHTML = "<i class=\"fa fa-sign-out\" aria-hidden=\"true\">退出</i>";
+    temp.innerHTML = "<i class=\"fa fa-sign-out\" aria-hidden=\"true\"></i>" + i18n_span("退出");
     outer.appendChild(temp);
     return outer;
 }
 function init_top_sticky(){
     let outer = create_div("", "top-sticky");
-    outer.appendChild(create_div("", "left"));
+    outer.appendChild(init_top_left());
     outer.appendChild(init_top_center());
     outer.appendChild(init_top_right());
     return outer;
@@ -91,14 +144,15 @@ function init_guide_row(){
     let temp = create_div("", "gap");
     temp.innerHTML = "&emsp;";
     outer.appendChild(temp);
-    outer.appendChild(create_text("bar-0", "guide-item clickable", "根目录"));
+    temp = create_text("bar-0", "guide-item clickable", _t("根目录"));
+    temp.addEventListener("click", bar_events);
+    outer.appendChild(temp);
     outer.appendChild(gap_bar());
     return outer;
 }
 function get_chart(){
     let outer = create_div("", "show-chart");
     let temp = create_div("capacity_chart", "");
-    temp.style = "width: 450px;height: 450px;user-select: none;-webkit-tap-highlight-color: rgba(0, 0, 0, 0);position: fixed;left: -10%;top: 3.6%;";
     outer.appendChild(temp);
     return outer;
 }
@@ -106,14 +160,12 @@ function init_left_box(){
     let outer = create_div("", "left-box");
     outer.appendChild(get_chart());
     let temp = create_div("", "run-inf");
-    let cache = create_div("", "");
-    cache.setAttribute("style", "height: \"3%\";");
-    cache.innerHTML="&emsp;";
+    let cache = create_div("", "title");
+    cache.innerHTML = "<b>" + i18n_span("运行消息") + "</b>";
     temp.appendChild(cache);
-    cache = create_div("", "title");
-    cache.innerHTML = "<b>运行消息</b>";
+    cache = create_div("run-inf-box", "inf-box style-1");
+    i18n_attr(cache, "data-empty", "> 系统就绪，等待任务…");
     temp.appendChild(cache);
-    temp.appendChild(create_div("run-inf-box", "inf-box style-1"));
     outer.appendChild(temp);
     return outer;
 }
@@ -126,13 +178,16 @@ function create_icon_selection(flag, value){
         temp = create_div("list-mode", "show-type");
         temp.innerHTML = "<i class=\"fa fa-list\" aria-hidden=\"true\"></i>";
     }
-    temp.innerHTML += value;
+    temp.innerHTML += i18n_span(value);
     return temp;
 }
 function init_files_box_bottom(){
     let outer = create_div("", "box-bottom");
-    outer.appendChild(create_icon_selection(true, "图标"));
-    outer.appendChild(create_icon_selection(false, "列表"));
+    let caption = create_div("", "box-caption");
+    caption.innerHTML = "<i class=\"fa fa-hdd-o\" aria-hidden=\"true\"></i>" + i18n_span("我的文件") + "<small id=\"file-count\"></small>";
+    outer.appendChild(caption);
+    outer.appendChild(create_icon_selection(true, "图标"));   // i18n key
+    outer.appendChild(create_icon_selection(false, "列表"));  // i18n key
     return outer;
 }
 function init_files_box(){
@@ -145,30 +200,34 @@ function init_files_box(){
 }
 function init_footer(){
     let outer = create_div("", "footer");
-    outer.innerHTML = "&copy;2023@海纳存储-HNS"
+    outer.innerHTML = "<span>© 2023–" + new Date().getFullYear() + " " + i18n_span("海纳存储") + "</span><span class=\"sep\">·</span>"
+        + "<a class=\"gh-link\" href=\"https://github.com/Zijian-Zhou/Haina_Storage\" target=\"_blank\" rel=\"noopener noreferrer\" title=\"GitHub\"><i class=\"fa fa-github\" aria-hidden=\"true\"></i>Powered by Haina_Storage</a>";
     return outer;
 }
 function listener(){
     $("#list-mode").click(function (){switch_icon();});
     $("#search-bt").click(function (){search_box();});
+    $("#settings-bt").click(function (){hns_settings();});
+    $("#lang-bt-desk").click(function (){open_lang_menu(this);});
+    $("#theme-bt-desk").click(toggle_theme);
     $("#logout-bt").click(function (){
-        set_out("提示", "确定退出系统？");
+        set_out(_t("提示"), _t("确定退出系统？"));
     })
 }
 function set_out(title, mess){
     document.getElementById("mess-title").innerText = add_spaces(title);
-    document.getElementById("inf").style.color = "red";
+    document.getElementById("inf").style.color = "#ff7b93";
     document.getElementById("inf").innerText = mess;
     clear_children("mess-button");
     let tar = document.getElementById("mess-button");
     let temp = create_div("logout-confirm", "mess-bt");
-    temp.innerText = "确认";
+    temp.innerText = _t("确认");
     temp.addEventListener("click", function(){
         location.reload();
     })
     tar.appendChild(temp);
     temp = create_div("logout-cancel", "mess-bt");
-    temp.innerText = "取消";
+    temp.innerText = _t("取消");
     temp.addEventListener("click", close_search);
     tar.appendChild(temp);
     switch_dialog();
@@ -178,17 +237,17 @@ function init_adder(){
     outer.style.visibility = "hidden";
     let box = create_div("", "box");
     let temp = create_div("", "title");
-    temp.innerHTML = "请&emsp;选&emsp;择&emsp;操&emsp;作";
+    i18n_el(temp, "请选择操作");
     box.appendChild(temp);
     temp = create_div("", "buts");
     let cache = create_div("create-new-file", "bt");
-    cache.innerHTML = "上&emsp;传&emsp;文&emsp;件";
+    cache.innerHTML = "<i class=\"fa fa-cloud-upload\" aria-hidden=\"true\"></i>" + i18n_span("上传文件");
     temp.appendChild(cache);
     cache = create_div("create-new-folder", "bt");
-    cache.innerHTML = "新&emsp;建&emsp;文&emsp;件&emsp;夹";
+    cache.innerHTML = "<i class=\"fa fa-folder-o\" aria-hidden=\"true\"></i>" + i18n_span("新建文件夹");
     temp.appendChild(cache);
     cache = create_div("create-cancel", "bt");
-    cache.innerHTML = "取&emsp;消";
+    cache.innerHTML = "<i class=\"fa fa-times\" aria-hidden=\"true\"></i>" + i18n_span("取消");
     temp.appendChild(cache);
     box.appendChild(temp);
     outer.appendChild(box);
@@ -199,16 +258,17 @@ function init_create_box(){
     outer.style.visibility = "hidden";
     let box = create_div("", "box");
     let temp = create_div("", "title");
-    temp.innerHTML = "请&emsp;输&emsp;入&emsp;文&emsp;件&emsp;夹&emsp;名";
+    i18n_el(temp, "新建文件夹");
     box.appendChild(temp);
-    temp = create_button("folder-name-in", "", "请输入用户名", "text");
+    temp = create_button("folder-name-in", "", "", "text");
+    i18n_attr(temp, "placeholder", "请输入文件夹名");
     box.appendChild(temp);
     temp = create_div("", "buts");
     let cache = create_div("confirm-new-folder", "bt");
-    cache.innerHTML = "确&emsp;认";
+    cache.innerHTML = "<i class=\"fa fa-check\" aria-hidden=\"true\"></i>" + i18n_span("确认");
     temp.appendChild(cache);
     cache = create_div("folder-creator-cancel", "bt");
-    cache.innerHTML = "取&emsp;消";
+    cache.innerHTML = "<i class=\"fa fa-times\" aria-hidden=\"true\"></i>" + i18n_span("取消");
     temp.appendChild(cache);
     box.appendChild(temp);
     outer.appendChild(box);
@@ -220,10 +280,10 @@ function init_create_mask(){
     outer.style.visibility = "hidden";
     box = create_div("", "box");
     temp = create_div("", "box-title");
-    temp.innerHTML = "上 传 文 件";
+    i18n_el(temp, "上传文件");
     box.appendChild(temp);
     temp = create_div("up-area", "up-area");
-    temp.innerText = "点击此处或将文件拖拽至此处进行文件上传";
+    i18n_el(temp, "点击选择，或将文件拖拽到此处\n文件将在本地加密、分块后分发到存储节点");
     box.appendChild(temp);
     temp = document.createElement("input");
     temp.type = "file";
@@ -235,10 +295,10 @@ function init_create_mask(){
     box.appendChild(temp);
     temp = create_div("", "buttons");
     cache = create_div("upload-cancel", "button item");
-    cache.innerText = "取消";
+    i18n_el(cache, "取消");
     temp.appendChild(cache);
     cache = create_div("confirm-upload", "button item");
-    cache.innerText = "确认上传";
+    cache.innerHTML = "<i class=\"fa fa-cloud-upload\" aria-hidden=\"true\"></i>" + i18n_span("确认上传");
     temp.appendChild(cache);
     box.appendChild(temp);
     outer.appendChild(box);
@@ -271,14 +331,14 @@ function listen_events(){
     });
     document.getElementById("create-new-folder").addEventListener("click", function (){
         document.getElementById("create-new-folder-box").style.visibility = "visible";
-        document.getElementById("folder-name-in").value = "请输入文件夹名";
+        document.getElementById("folder-name-in").value = "";
     });
     document.getElementById("folder-creator-cancel").addEventListener("click", function (){
         document.getElementById("adder").style.visibility = "hidden";
         document.getElementById("create-new-folder-box").style.visibility = "hidden";
     });
     document.getElementById("folder-name-in").addEventListener("focus", function (){
-        if(document.getElementById("folder-name-in").value == "请输入文件夹名"){
+        if(document.getElementById("folder-name-in").value == _t("请输入文件夹名")){
             document.getElementById("folder-name-in").value = "";
         }
     });
@@ -301,13 +361,13 @@ function check_folder_name(name){
 function check_create_new_folder(){
     let tar = document.getElementById("folder-name-in");
     if(tar.value == ""){
-        set_messs_box("提示", "未输入文件夹名称!");
+        set_messs_box(_t("提示"), _t("未输入文件夹名称!"));
         return;
-    }else if(tar.value == "请输入文件夹名"){
-        set_messs_box("提示", "非法文件夹名称!");
+    }else if(tar.value == _t("请输入文件夹名")){
+        set_messs_box(_t("提示"), _t("非法文件夹名称!"));
         return;
     }else if(check_folder_name(tar.value)){
-        set_messs_box("提示", "当前路径已存在该文件夹!");
+        set_messs_box(_t("提示"), _t("当前路径已存在该文件夹!"));
         return;
     }
     struction.cnt++;
@@ -339,6 +399,7 @@ function rebuild_desktop(){
     init_create_box();
     init_create_mask();
     init_rename_box();
+    sync_theme_buttons();
     document.getElementById("loader").style.visibility = "hidden";
 }
 function disk_init(){
@@ -351,10 +412,11 @@ function get_user_meta(){
     struction = JSON.parse(ec.decode(res));
     guider.cur = 0;
     guider.super = -1;
-    capacity_option.title.subtext = "已用容量" + convert_unit(struction.size);
-    capacity_option.series[0].data = [{ value: struction.size, name: '根目录' }]
+    capacity_option.title.subtext = _t("已用容量") + convert_unit(struction.size);
+    capacity_option.series[0].data = [{ value: struction.size, name: _t('根目录') }]
     console.log(struction, struction.size);
     build_files_view();
+    add_runinf({key: "用户 Meta 解析完成，欢迎回来 {0}", args: [struction.username]});
 }
 function process_data(file){
     return new Promise( (resolve) => {
@@ -367,10 +429,11 @@ function process_data(file){
             Module.FS.writeFile(filecache_path, new Uint8Array(freader.result));
             let tempmess = document.getElementById("loader-inf").innerText;
             let temp_mess = document.getElementById("loader-inf").innerText;
-            document.getElementById("loader-inf").innerText = "数据加密中... ...";
+            document.getElementById("loader-inf").innerText = _t("数据加密中... ...");
             var nums = pre_init(filecache_path, 10);
             document.getElementById("loader-inf").innerText = tempmess;
             document.getElementById("loader-inf").innerText = tempmess;
+            if(!check_blocks(nums)) return;
             let node = get_node();
             let mask = buf2hex(Module.FS.readFile('metafile.dat')).toUpperCase();
             console.log("mask up", mask);
@@ -390,8 +453,9 @@ function process_tran_data(file){
         freader.onload = function (){
             console.log(freader.result);
             Module.FS.writeFile(filecache_path, new Uint8Array(freader.result));
-            document.getElementById("loader-inf").innerText = "数据加密中... ...";
+            document.getElementById("loader-inf").innerText = _t("数据加密中... ...");
             var nums = pre_init(filecache_path, 10);
+            if(!check_blocks(nums)) return;
             let node = get_node();
             let mask = buf2hex(Module.FS.readFile('metafile.dat')).toUpperCase();
             block_upload("/cache/cache_" + 0, node, mask);
@@ -414,19 +478,19 @@ function accumulate_size(id, size){
 }
 async function pre_upload(uname, pwd){
     if(file_container.files.length == 0 && trans_list.items.length == 0){
-        set_messs_box("错误", "未选择任何文件")
+        set_messs_box(_t("错误"), _t("未选择任何文件"))
         return
     }
     let sum = file_container.files.length + trans_list.items.length;
     let cnt = 0;
-    document.getElementById("loader-inf").innerText = "请勿刷新！正在上传数据... ...";
+    document.getElementById("loader-inf").innerText = _t("请勿刷新！正在上传数据... ...");
     document.getElementById("loader").style.visibility = "visible";
     for(let i = 0; i < file_container.files.length; i++, cnt++){
         let file_inf = file_container.files[i];
         if(check_cur(file_inf.name)){
             continue;
         }
-        document.getElementById("loader-inf").innerText = "请勿刷新！正在上传数据... ...\n已完成" + (100 * (i/sum)).toFixed(2) + "%, 请稍候... ...";
+        document.getElementById("loader-inf").innerText = _t("请勿刷新！正在上传数据... ...\n已完成") + (100 * (i/sum)).toFixed(2) + _t("%, 请稍候... ...");
         let first_loc = await process_data(i);
         struction.cnt++;
         struction.size += file_inf.size;
@@ -453,7 +517,7 @@ async function pre_upload(uname, pwd){
         if(check_cur(file_inf.name)){
             continue;
         }
-        document.getElementById("loader-inf").innerText = "请勿刷新！正在上传数据... ...\n已完成" + (100 * (cnt/sum)).toFixed(2) + "%, 请稍候... ...";
+        document.getElementById("loader-inf").innerText = _t("请勿刷新！正在上传数据... ...\n已完成") + (100 * (cnt/sum)).toFixed(2) + _t("%, 请稍候... ...");
         let first_loc = await process_tran_data(i);
         struction.cnt++;
         struction.size += file_inf.size;
@@ -492,22 +556,23 @@ function login_init(){
     rebuild_desktop();
     enforce_close();
     capacity_chart = echarts.init(document.getElementById('capacity_chart'));
+    window.addEventListener("resize", function (){ if(capacity_chart) capacity_chart.resize(); });
     get_user_meta();
 }
 function draw_list_title(){
     let outer, temp;
     outer = create_div("", "list-item list-title");
     temp = create_div("", "name");
-    temp.innerText = "名称";
+    temp.innerText = _t("名称");
     outer.appendChild(temp);
     temp = create_div("", "date");
-    temp.innerText = "修改时间";
+    temp.innerText = _t("修改时间");
     outer.appendChild(temp);
     temp = create_div("", "size");
-    temp.innerText = "大小";
+    temp.innerText = _t("大小");
     outer.appendChild(temp);
     temp = create_div("", "ops");
-    temp.innerText = "操作";
+    temp.innerText = _t("操作");
     outer.appendChild(temp);
     return outer;
 }
@@ -516,7 +581,7 @@ function draw_list_folder(item){
     outer = create_div("item-" + item.id, "list-item");
     temp = create_div("", "name");
     cache = create_div("", "icon");
-    cache.innerHTML = "<i class=\"fa fa-folder-open\" aria-hidden=\"true\"></i>&emsp;"
+    cache.innerHTML = "<i class=\"fa fa-folder-open\" aria-hidden=\"true\"></i>"
     temp.appendChild(cache);
     cache = document.createElement("p");
     cache.innerText = item.name;
@@ -530,15 +595,15 @@ function draw_list_folder(item){
     outer.appendChild(temp);
     temp = create_div("", "ops");
     cache = create_div("opo-item-" + item.id, "op");
-    cache.innerText = "打开";
+    cache.innerText = _t("打开");
     temp.appendChild(cache);
     cache = create_div("opd-item-" + item.id, "op");
-    cache.innerText = "删除";
+    cache.innerText = _t("删除");
     cache.addEventListener("click", folder_events);
     temp.appendChild(cache);
     cache = create_div("opr-item-" + item.id, "op");
     cache.addEventListener("click", folder_events);
-    cache.innerText = "重命名";
+    cache.innerText = _t("重命名");
     temp.appendChild(cache);
     outer.appendChild(temp);
     outer.addEventListener("click", folder_events);
@@ -557,7 +622,7 @@ function draw_list_file(item){
     cache.appendChild(buf);
     temp.appendChild(cache);
     cache = document.createElement("p");
-    cache.innerHTML = "&emsp;" + item.name;
+    cache.innerText = item.name;
     temp.appendChild(cache);
     outer.appendChild(temp);
     temp = create_div("", "date");
@@ -568,16 +633,16 @@ function draw_list_file(item){
     outer.appendChild(temp);
     temp = create_div("", "ops");
     cache = create_div("opg-item-" + item.id, "op");
-    cache.innerText = "下载";
+    cache.innerText = _t("下载");
     cache.addEventListener("click", file_events);
     temp.appendChild(cache);
     cache = create_div("opd-item-" + item.id, "op");
-    cache.innerText = "删除";
+    cache.innerText = _t("删除");
     cache.addEventListener("click", file_events)
     temp.appendChild(cache);
     cache = create_div("opr-item-" + item.id, "op");
     cache.addEventListener("click", file_events);
-    cache.innerText = "重命名";
+    cache.innerText = _t("重命名");
     temp.appendChild(cache);
     outer.appendChild(temp);
     outer.addEventListener("dblclick", file_events);
@@ -597,7 +662,9 @@ function listview(){
             outer.appendChild(draw_list_file(struction.fs[i]));
         }
     }
+    update_file_count();
     let temp = create_div("create", "list-item list-create");
+    temp.setAttribute("data-label", _t("新建 / 上传"));
     temp.innerHTML = "<i class=\"fa fa-plus-square-o\" aria-hidden=\"true\"></i>";
     outer.appendChild(temp);
     document.getElementById("create").addEventListener("click", function (){
@@ -627,16 +694,16 @@ function switch_icon(){
 function create_search_header(){
     let outer = create_div("", "results-header");
     let temp = create_div("", "header-td");
-    temp.innerText = "名称";
+    temp.innerText = _t("名称");
     outer.appendChild(temp);
     temp = create_div("", "header-td op-td");
-    temp.innerText = "修改时间";
+    temp.innerText = _t("修改时间");
     outer.appendChild(temp);
     temp = create_div("", "header-td op-td");
-    temp.innerText = "大小";
+    temp.innerText = _t("大小");
     outer.appendChild(temp);
     temp = create_div("", "header-td op-td");
-    temp.innerText = "操作";
+    temp.innerText = _t("操作");
     outer.appendChild(temp);
     return outer
 }
@@ -645,7 +712,7 @@ function recover_dialog(){
     temp.innerText = "some inf"
     document.getElementById("mess-content").appendChild(temp);
     temp = create_div("mess-comfirm", "mess-bt");
-    temp.innerText = "确认";
+    temp.innerText = _t("确认");
     document.getElementById("mess-button").appendChild(temp);
 }
 function enforce_close(){
@@ -663,32 +730,49 @@ function add_options(file){
     outer = create_div("", "header-td op-td ops");
     temp = create_div("search-item-" + file.id, "ops-op");
     if(file.type == "D"){
-        temp.innerText = "打开";
+        temp.innerText = _t("打开");
         temp.addEventListener("click", folder_events);
         outer.appendChild(temp);
         temp = create_div("opd-item-" + file.id, "ops-op");
-        temp.innerText = "删除";
+        temp.innerText = _t("删除");
         temp.addEventListener("click", folder_events);
     }else{
-        temp.innerText = "下载";
+        temp.innerText = _t("下载");
         temp.addEventListener("click", file_events);
         outer.appendChild(temp);
         temp = create_div("opd-item-" + file.id, "ops-op");
-        temp.innerText = "删除";
+        temp.innerText = _t("删除");
         temp.addEventListener("click", file_events);
     }
     outer.appendChild(temp);
     temp = create_div("opr-item-" + file.id, "ops-op");
     temp.addEventListener("click", file_events);
-    temp.innerText = "重命名";
+    temp.innerText = _t("重命名");
     outer.appendChild(temp);
     return outer;
 }
-function add_search_item(file){
+// Writes text into el with every case-insensitive occurrence of key in <mark>.
+function mark_text(el, text, key){
+    if(!key){ el.innerText = text; return; }
+    let lower = text.toLowerCase(), k = key.toLowerCase(), i = 0, j;
+    while((j = lower.indexOf(k, i)) !== -1){
+        el.appendChild(document.createTextNode(text.slice(i, j)));
+        let m = document.createElement("mark");
+        m.innerText = text.slice(j, j + k.length);
+        el.appendChild(m);
+        i = j + k.length;
+    }
+    el.appendChild(document.createTextNode(text.slice(i)));
+}
+function add_search_item(file, key){
     let outer, temp, cache;
     outer = create_div("search-item-" + file.id, "results-header over");
-    temp = create_div("", "header-td");
-    temp.innerText = file.name;
+    temp = create_div("", "header-td result-name");
+    temp.innerHTML = "<i class=\"fa " + (file.type == "D" ? "fa-folder-open" : "fa-file-text") + "\" aria-hidden=\"true\"></i>";
+    cache = document.createElement("span");
+    mark_text(cache, file.name, key);
+    temp.appendChild(cache);
+    temp.title = get_grandpas(file.father).map(function (d){ return d.name; }).join(" / ") + " / " + file.name;
     outer.appendChild(temp);
     temp = create_div("", "header-td op-td");
     temp.innerText = file.last_date;
@@ -699,28 +783,49 @@ function add_search_item(file){
     outer.appendChild(add_options(file));
     return outer;
 }
+// Plain, case-insensitive substring match (names are not regular expressions).
 function search_file(){
-    let key = document.getElementById("search-input").value;
+    let key = document.getElementById("search-input").value.trim();
     let tar = document.getElementById("results-items");
     clear_children("results-items");
-    console.log(key);
+    if(key === "") return;
+    let k = key.toLowerCase(), hits = 0;
     for(let i=0;i<struction.fs.length;i++){
-        if(struction.fs[i].id != 0 && struction.fs[i].name.search(key) != -1){
-            tar.appendChild(add_search_item(struction.fs[i]));
+        if(struction.fs[i].id != 0 && struction.fs[i].name.toLowerCase().indexOf(k) !== -1){
+            tar.appendChild(add_search_item(struction.fs[i], key));
+            hits++;
         }
     }
-
+    if(hits === 0){
+        let none = create_div("", "results-empty");
+        none.innerText = _t("未找到包含「") + key + _t("」的文件或文件夹");
+        tar.appendChild(none);
+    }
 }
+var search_timer = null;
 function search_box(){
-    document.getElementById("mess-title").innerText = add_spaces("搜索文件");
+    document.getElementById("mess-title").innerText = add_spaces(_t("搜索文件"));
     clear_children("mess-content");
 
     let box = document.getElementById("mess-content");
     let outer = create_div("", "search-box");
     let temp = create_div("", "search-panel");
-    let cache = create_text("", "", "请输入文件名: ");
+    let cache = create_text("", "", _t("请输入文件名: "));
     temp.appendChild(cache);
     cache = create_button("search-input", "search-input", "", "text");
+    cache.setAttribute("placeholder", _t("文件或文件夹名称"));
+    cache.setAttribute("autocomplete", "off");
+    cache.addEventListener("keydown", function (e){ if(e.key === "Enter"){ clearTimeout(search_timer); search_file(); } });
+    // Search as you type; IME composition (pinyin) is finished before searching.
+    cache.addEventListener("input", function (e){
+        if(e.isComposing) return;
+        clearTimeout(search_timer);
+        search_timer = setTimeout(search_file, 120);
+    });
+    cache.addEventListener("compositionend", function (){
+        clearTimeout(search_timer);
+        search_timer = setTimeout(search_file, 0);
+    });
     temp.appendChild(cache);
     cache = document.createElement("i");
     cache.setAttribute("id", "search-file-bt");
@@ -732,15 +837,17 @@ function search_box(){
     temp = create_div("search-results", "search-results");
     temp.appendChild(create_search_header());
     cache = create_div("results-items", "results-items style-1");
+    cache.setAttribute("data-empty", _t("输入关键字即可实时搜索"));
     temp.appendChild(cache);
     outer.appendChild(temp);
     box.appendChild(outer);
 
 
-    document.getElementById("mess-comfirm").innerText = "关闭";
+    document.getElementById("mess-comfirm").innerText = _t("关闭");
     document.getElementById("mess-comfirm").addEventListener("click", close_search);
 
     switch_dialog();
+    setTimeout(function (){ document.getElementById("search-input").focus(); }, 50);
 }
 function drawawesome(class_name, arir){
     let outer = document.createElement("i");
@@ -866,7 +973,10 @@ class recovery{
 
     decrypt(){
         Module.FS.writeFile('key.temp', this.key, {encoding: "binary"});
-        decrypt_file('./download.dat', this.defile, "./key.temp");
+        // 0 = ok, -1 = I/O error
+        let rc = decrypt_file('./download.dat', this.defile, "./key.temp");
+        if(rc !== 0) console.log("decrypt failed, code", rc);
+        return rc === 0;
     }
     show_file(){
         let res = Module.FS.readFile(this.defile);
@@ -877,11 +987,11 @@ class recovery{
 
     start(){
         this.chain_inf();
-        if(this.construct_chain()){return false;}
+        // construct_chain() returns false on a broken chain, undefined otherwise
+        if(this.construct_chain() === false){return false;}
         this.get_key();
-        console.log("key:", this.key, buf2hex(this.key));
         this.generate();
-        this.decrypt();
+        if(!this.decrypt()){return false;}
         this.show_file();
         return true;
     }
@@ -950,25 +1060,20 @@ function dropevents(e){
             document.getElementById("log-file-area").appendChild(outer);
         }
 
-        dropzone.style.background = "#f5f5dc00";
+        dropzone.classList.remove("active");
     }else if(e.type == "dragenter"){
-        console.log("dragenter");
-        dropzone.style.background = "rgba(255,255,255,0.5)";
+        dropzone.classList.add("active");
     }else if(e.type == "dragover"){
-        console.log("dragover");
-        dropzone.style.background = "rgba(255,255,255,0.5)";
+        dropzone.classList.add("active");
     }else if(e.type == "dragleave"){
-        console.log("dragleave");
-        dropzone.style.background = "#f5f5dc00";
+        dropzone.classList.remove("active");
     }else if(e.type == "click"){
         console.log("click");
         file_container.click();
     }else if(e.type == "mouseover"){
-        console.log("over");
-        dropzone.style.background = "rgba(255,255,255,0.5)";
+        dropzone.classList.add("active");
     }else if(e.type == "mouseout"){
-        console.log("out");
-        dropzone.style.background = "#f5f5dc00";
+        dropzone.classList.remove("active");
     }
 }
 function loadfiles(e) {
@@ -995,7 +1100,7 @@ function get_grandpas(id){
             }
         }
     }
-    dirs.push({id: 0, name: "根目录"})
+    dirs.push({id: 0, name: _t("根目录")})
     return dirs.reverse();
 }
 function bar_events(e){
@@ -1076,7 +1181,7 @@ function file_events(e){
             idn = this.id.substring(12);
         }
         if(idn == null){
-            set_messs_box("错误!", "Meta映射出错!");
+            set_messs_box(_t("错误!"), _t("Meta映射出错!"));
             return;
         }else{
             idn = parseInt(idn);
@@ -1090,7 +1195,7 @@ function file_events(e){
         if(file_inf!=null){
             file_download(file_inf);
         }else{
-            set_messs_box("错误!", "Meta映射出错!");
+            set_messs_box(_t("错误!"), _t("Meta映射出错!"));
         }
     }
 }
@@ -1100,7 +1205,8 @@ function draw_folder(item){
     temp.innerHTML = "<i class=\"fa fa-folder-open\" aria-hidden=\"true\"></i>";
     outer.appendChild(temp);
     temp = create_div("", "name");
-    temp.innerText = reduced_name(item.name);
+    temp.innerText = item.name;
+    outer.title = item.name;
     outer.appendChild(temp);
     temp = create_div("", "date");
     temp.innerText = big_date(item.last_date);
@@ -1122,7 +1228,8 @@ function draw_file(item){
     temp.appendChild(cache);
     outer.appendChild(temp);
     temp = create_div("", "name");
-    temp.innerText = reduced_name(item.name);
+    temp.innerText = item.name;
+    outer.title = item.name + _t("（双击下载）");
     outer.appendChild(temp);
     temp = create_div("", "date");
     temp.innerText = big_date(item.last_date);
@@ -1135,20 +1242,48 @@ function draw_file(item){
 }
 function draw_create(){
     let cache = create_div("create", "item create");
+    cache.setAttribute("data-label", _t("新建 / 上传"));
     cache.innerHTML = "<i class=\"fa fa-plus-square-o\" aria-hidden=\"true\"></i>";
     return cache;
 }
+function update_file_count(){
+    let tar = document.getElementById("file-count");
+    if(tar == null || struction == null) return;
+    let dirs = 0, files = 0;
+    for(let i = 0;i<struction.fs.length;i++){
+        if(struction.fs[i].father != guider.cur) continue;
+        if(struction.fs[i].type == "D") dirs++;
+        else if(struction.fs[i].type == "F") files++;
+    }
+    tar.innerText = _t("{0} 个文件夹 · {1} 个文件", [dirs, files]);
+}
 function redraw_chart(){
-    let sum = 0;
-    capacity_option.series[0].data = [];
+    let sum = 0, items = [];
+    capacity_option.title.text = _t("容量分布");
+    capacity_option.graphic[1].style.text = _t("已用容量");
+    theme_chart();
     for(let i = 0;i<struction.fs.length;i++){
         if(struction.fs[i].father == guider.cur){
             sum += struction.fs[i].size;
-            capacity_option.series[0].data.push({value: struction.fs[i].size, name: struction.fs[i].name});
+            if(struction.fs[i].size > 0) items.push({value: struction.fs[i].size, name: struction.fs[i].name});
         }
     }
-    capacity_option.title.subtext = "已用容量" + convert_unit(sum);
-    capacity_chart.setOption(capacity_option);
+    // Largest first; past 7 slices the rest fold into one neutral "其他".
+    items.sort(function (a, b){ return b.value - a.value; });
+    let data = items.slice(0, CAPACITY_COLORS.length);
+    if(items.length > CAPACITY_COLORS.length){
+        let rest = 0;
+        for(let i = CAPACITY_COLORS.length;i<items.length;i++) rest += items[i].value;
+        data.push({value: rest, name: _t("其他"), itemStyle: {color: HNS_THEME === "light" ? CAPACITY_OTHER_LIGHT : CAPACITY_OTHER}});
+    }
+    if(data.length == 0){
+        data = [{value: 1, name: _t("空"), itemStyle: {color: "rgba(" + css_var("--line-rgb") + ",0.12)"}, tooltip: {show: false}, emphasis: {disabled: true}}];
+    }
+    capacity_option.series[0].data = data;
+    capacity_option.legend.show = items.length > 0;
+    capacity_option.graphic[0].style.text = convert_unit(sum);
+    capacity_option.title.subtext = items.length + _t(" 项占用空间");
+    capacity_chart.setOption(capacity_option, true);
 }
 function build_files_view(flag=true){
     let outer = document.getElementById("show-files");
@@ -1167,6 +1302,7 @@ function build_files_view(flag=true){
     document.getElementById("create").addEventListener("click", function (){
         document.getElementById("adder").style.visibility = "visible";
     })
+    update_file_count();
     if(flag){
         redraw_chart();
     }
@@ -1189,6 +1325,7 @@ function regenerate_user_meta(){
         let pt = hex2buf(user_mask);
         var nums = pre_init_res("source.dat", 2, pt, struction.username);
         Module._free(pt);
+        if(!check_blocks(nums)) return;
         let node = get_node();
         block_upload("/cache/cache_" + 0, node, user_mask);
         getnext_Beginner(1, nums, node, user_mask, false).then(() => {
@@ -1216,14 +1353,14 @@ function delete_block(hash, mask, loc, close_flag=false){
                     console.log(mask+hash, sm3(mask+hash));
                     res = JSON.parse(res);
                     if(res.code == 0){
-                        add_runinf("数据块" + hash + "删除成功!");
+                        add_runinf(_t("数据块") + hash + _t("删除成功!"));
                         if(close_flag){
-                            document.getElementById("loader-inf").innerText = "正在重载用户Meta... ...";
+                            document.getElementById("loader-inf").innerText = _t("正在重载用户Meta... ...");
                             //await regenerate_user_meta();
                         }
                     }else{
-                        add_runinf("数据块" + hash + "删除失败!");
-                        set_messs_box("错误", "数据块" + hash + "删除失败!");
+                        add_runinf(_t("数据块") + hash + _t("删除失败!"));
+                        set_messs_box(_t("错误"), _t("数据块") + hash + _t("删除失败!"));
                     }
                     resolve();
                 }
@@ -1245,8 +1382,8 @@ function transe_remove(hash, mask){
                 console.log(res);
                 if(res.code == 0){
                     document.getElementById("loader").style.visibility = "hidden";
-                    add_runinf("用户Meta不存在!更新失败!");
-                    set_messs_box("错误", "用户Meta不存在!更新失败!");
+                    add_runinf(_t("用户Meta不存在!更新失败!"));
+                    set_messs_box(_t("错误"), _t("用户Meta不存在!更新失败!"));
                     reject();
                 }else if(res.code == 1){
                     delete_block(hash, mask, res.loc).then(() => {
@@ -1277,10 +1414,10 @@ async function traver_remove(mask, method, header, downpath="/downloads"){
                 }
             }
         }
-        document.getElementById("loader-inf").innerText = "正在重载用户Meta... ...";
+        document.getElementById("loader-inf").innerText = _t("正在重载用户Meta... ...");
         if(method == "delete" || method == "multi-delete"){
             redraw_chart(guider.cur);
-            document.getElementById("loader-inf").innerText = "删除完成!";
+            document.getElementById("loader-inf").innerText = _t("删除完成!");
             document.getElementById("loader").style.visibility = "hidden";
             let tar = document.getElementById("icon-mode");
             if(tar.className == "show-type selected"){
@@ -1292,8 +1429,18 @@ async function traver_remove(mask, method, header, downpath="/downloads"){
                 update_user_meta();
             }
         }else if(method == "download"){
+            // Old meta blocks are gone now; a pending password change takes effect here.
+            if(pending_user_mask){
+                user_mask = pending_user_mask;
+                pending_user_mask = null;
+            }
             regenerate_user_meta().then(() =>{
                 document.getElementById("loader").style.visibility = "hidden";
+                if(typeof on_meta_saved === "function"){
+                    let done = on_meta_saved;
+                    on_meta_saved = null;
+                    done();
+                }
             })
         }
         resolve();
@@ -1301,7 +1448,7 @@ async function traver_remove(mask, method, header, downpath="/downloads"){
 }
 function update_user_meta(){
     document.getElementById("loader").style.visibility = "visible";
-    document.getElementById("loader-inf").innerText = "正在更新用户Meta... ...";
+    document.getElementById("loader-inf").innerText = _t("正在更新用户Meta... ...");
     $.ajax({
         url: "/checkblock/",
         type: "POST",
@@ -1314,8 +1461,8 @@ function update_user_meta(){
             console.log(res);
             if(res.code == 0){
                 document.getElementById("loader").style.visibility = "hidden";
-                add_runinf("用户Meta不存在!更新失败!");
-                set_messs_box("错误", "用户Meta不存在!更新失败!");
+                add_runinf(_t("用户Meta不存在!更新失败!"));
+                set_messs_box(_t("错误"), _t("用户Meta不存在!更新失败!"));
             }else if(res.code == 1){
                 let header = sm3(struction.username);
                 dire_times[header] = 0;
@@ -1338,8 +1485,8 @@ function rm_file(filehash,filemask,update){
                 console.log(res);
                 if(res.code == 0){
                     document.getElementById("loader").style.visibility = "hidden";
-                    add_runinf("文件Meta不存在!删除失败!");
-                    set_messs_box("错误", "文件Meta不存在!删除失败!");
+                    add_runinf(_t("文件Meta不存在!删除失败!"));
+                    set_messs_box(_t("错误"), _t("文件Meta不存在!删除失败!"));
                     resolve();
                 }else if(res.code == 1){
                     dire_times[filehash] = 0;
@@ -1363,7 +1510,7 @@ function rename_item(){
     let item = null;
     let index = -1;
     let newname = document.getElementById("new-name-input").value;
-    document.getElementById("loader-inf").innerText = "正在进行重命名操作... ...";
+    document.getElementById("loader-inf").innerText = _t("正在进行重命名操作... ...");
     document.getElementById("loader").style.visibility = "visible";
     for(let i = 0;i<struction.fs.length;i++){
         if(id == struction.fs[i].id){
@@ -1396,14 +1543,14 @@ function rename_item(){
             update_user_meta();
         }else{
             document.getElementById("loader").style.visibility = "hidden";
-            add_runinf("当前文件夹该名称已存在相同名称或文件（夹）未更改名称!\ncode:EXISTED-" + code);
-            set_messs_box("错误", "当前文件夹该名称已存在相同名称或文件（夹）未更改名称!\ncode:EXISTED-" + code);
+            add_runinf(_t("当前文件夹该名称已存在相同名称或文件（夹）未更改名称!") + "\ncode:EXISTED-" + code);
+            set_messs_box(_t("错误"), _t("当前文件夹该名称已存在相同名称或文件（夹）未更改名称!") + "\ncode:EXISTED-" + code);
         }
     }
     if(!flag){
         document.getElementById("loader").style.visibility = "hidden";
-        add_runinf("所操作对象不存在，code: OPR-OBJ_NOT_FOUND-2!");
-        set_messs_box("错误", "所操作对象不存在，code: OPR-OBJ_NOT_FOUND-2!");
+        add_runinf(_t("所操作对象不存在，code: OPR-OBJ_NOT_FOUND-2!"));
+        set_messs_box(_t("错误"), _t("所操作对象不存在，code: OPR-OBJ_NOT_FOUND-2!"));
     }
 }
 function ready_rename(id){
@@ -1420,8 +1567,8 @@ function ready_rename(id){
         document.getElementById("rename-box").style.visibility = "visible";
         document.getElementById("new-name-input").value = item.name;
     }else{
-        add_runinf("所操作对象不存在，code: OPR-OBJ_NOT_FOUND!");
-        set_messs_box("错误", "所操作对象不存在，code: OPR-OBJ_NOT_FOUND!");
+        add_runinf(_t("所操作对象不存在，code: OPR-OBJ_NOT_FOUND!"));
+        set_messs_box(_t("错误"), _t("所操作对象不存在，code: OPR-OBJ_NOT_FOUND!"));
     }
 }
 function init_rename_box(){
@@ -1430,17 +1577,18 @@ function init_rename_box(){
     outer = create_div("rename-box", "adder");
     buf = create_div("", "box");
     temp = create_div("", "title");
-    temp.innerHTML = "请&emsp;输&emsp;入&emsp;新&emsp;名&emsp;称";
+    i18n_el(temp, "重命名");
     buf.appendChild(temp);
-    temp = create_button("new-name-input", "", "请输入新名称", "text");
+    temp = create_button("new-name-input", "", "", "text");
+    i18n_attr(temp, "placeholder", "请输入新名称");
     buf.appendChild(temp);
     temp = create_div("", "buts");
     cache = create_div("change_name_confirm", "bt");
-    cache.innerHTML = "确&emsp;认";
+    cache.innerHTML = "<i class=\"fa fa-check\" aria-hidden=\"true\"></i>" + i18n_span("确认");
     cache.addEventListener("click", rename_item);
     temp.appendChild(cache);
     cache = create_div("cancle-rename", "bt");
-    cache.innerHTML = "取&emsp;消";
+    cache.innerHTML = "<i class=\"fa fa-times\" aria-hidden=\"true\"></i>" + i18n_span("取消");
     cache.addEventListener("click", cancle_rename);
     temp.appendChild(cache);
     buf.appendChild(temp);
@@ -1511,7 +1659,7 @@ function delete_folder(idn, update=true){
         if(update){
             redraw_chart();
             update_user_meta();
-            add_runinf("文件夹删除完成!");
+            add_runinf(_t("文件夹删除完成!"));
         }
         resolve();
     })

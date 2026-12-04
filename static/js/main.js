@@ -4,6 +4,10 @@ var chain_failed = {};
 var runinf = document.getElementById("run-inf-box");
 var user_mask = null;
 var user_token = null;
+// Password change hand-off (see hns_change_password / traver_remove): the new
+// mask replaces user_mask only after the old meta blocks have been deleted.
+var pending_user_mask = null;
+var on_meta_saved = null;
 function check_rate(node, nums){
     if(node["nums"] / nums > Rate){
         return false;
@@ -20,8 +24,31 @@ function hash_convert(ptr){
         let ans = Module.HEAP32[ptr / 4 + i] ;
         value += add_zero(ans.toString(16));
     }
+    Module._free(ptr);
     console.log(value.toUpperCase());
     return value.toUpperCase();
+}
+// init / init_res return the number of blocks, or -1 if encrypting or
+// splitting failed.
+function check_blocks(nums){
+    if(nums > 0) return true;
+    document.getElementById("loader").style.visibility = "hidden";
+    set_messs_box(_t("错误"), _t("文件加密分块失败！错误代码: WASM-0x01"));
+    return false;
+}
+// Login page readout of how many storage nodes /nodes/ reported (-1: unreachable).
+var node_status_nums = null;
+function set_node_status(nums){
+    node_status_nums = nums;
+    let dot = document.getElementById("node-dot"), text = document.getElementById("node-status");
+    if(dot == null || text == null) return;
+    if(nums > 0){
+        dot.className = "dot on";
+        text.innerText = nums + _t(" 个存储节点在线 · 网络就绪");
+    }else{
+        dot.className = "dot off";
+        text.innerText = nums < 0 ? _t("无法连接存储网络") : _t("暂无可用存储节点");
+    }
 }
 function sm3(text) {
     var ptr = cal_sm3(text);
@@ -31,7 +58,7 @@ function sm3_file(path){
     let ptr = cal_file_sm3(path, Module.FS.stat(path).size);
     return hash_convert(ptr);
 }
-function add_spaces(mess, num=3){
+function add_spaces(mess, num=0){
     let ans = "", space = " ";
     for(let i=0;i<mess.length-1;i++){
         ans = ans.concat(mess[i], space.repeat(num));
@@ -48,8 +75,10 @@ function switch_dialog(){
 }
 function set_messs_box(title, mess){
     document.getElementById("mess-title").innerText = add_spaces(title);
-    document.getElementById("inf").style.color = "red";
+    document.getElementById("inf").style.color = "#ff7b93";
     document.getElementById("inf").innerText = mess;
+    let ok = document.getElementById("mess-comfirm");
+    if(ok) ok.innerText = _t("确认");
     document.getElementById("mess-comfirm").addEventListener("click", switch_dialog);
     switch_dialog();
 }
@@ -98,11 +127,11 @@ function checklenth(idn){
 }
 function double_check(){
     if(document.getElementById("res-pwd-f").style.color == "red"){
-        document.getElementById("res-mess").innerText = "密码长度低于8位字符！";
+        document.getElementById("res-mess").innerText = _t("密码长度低于8位字符！");
         return;
     }
     if(document.getElementById("res-pwd-s").value != document.getElementById("res-pwd-f").value){
-        document.getElementById("res-mess").innerText = "两次密码不一致！";
+        document.getElementById("res-mess").innerText = _t("两次密码不一致！");
         return;
     }else{
         document.getElementById("res-mess").innerText = "";
@@ -123,11 +152,11 @@ function get_register(){
             res = JSON.parse(res);
             console.log(res);
             if(res.code === 1){
-                document.getElementById("res-mess").innerText = "用户已存在！";
+                document.getElementById("res-mess").innerText = _t("用户已存在！");
                 document.getElementById("loader").style.visibility = "hidden";
                 return;
             }else if(res.code === 0){
-                document.getElementById("loader-inf").innerText = "用户信息处理中，请稍侯... ...";
+                document.getElementById("loader-inf").innerText = _t("用户信息处理中，请稍侯... ...");
                 user_mask = sm3(document.getElementById("res-pwd-f").value);
                 user_token = sm3(user_mask)
                 user_register(uname.value, sm3(document.getElementById("res-pwd-s").value));
@@ -168,7 +197,7 @@ function check_block(token, checksum, url, check_token){
     })
 }
 function block_upload(block, node, mask){
-    add_runinf("上传数据块" + block + "至节点" + node);
+    add_runinf(_t("上传数据块") + block + _t("至节点") + node);
     console.log("line 97 upload", block);
     let url = "http://" + node + "/upload/";
     //FS.readFile('file', { encoding: 'utf8' })
@@ -202,17 +231,17 @@ function block_upload(block, node, mask){
                         check_block(res.token, res.checksum, url, check_token);
                     }
                     else{
-                        set_messs_box("错 误", "传输出错，错误代码REG-0X01");
+                        set_messs_box(_t("错 误"), _t("传输出错，错误代码REG-0X01"));
                     }
                 },
                 error: function (request, status, error){
-                    add_runinf("数据块" + block + "上传失败: " + (error || status));
-                    set_messs_box("错 误", "传输出错，错误代码UP-0x01");
+                    add_runinf(_t("数据块") + block + _t("上传失败: ") + (error || status));
+                    set_messs_box(_t("错 误"), _t("传输出错，错误代码UP-0x01"));
                 }
             })
     })
     .catch(function (error){
-        alert("发生错误，错误代码: UP-0x01.\ninf: " + error);
+        alert(_t("发生错误，错误代码: ") + "UP-0x01.\ninf: " + error);
     })
 }
 function get_node(){
@@ -245,21 +274,22 @@ function user_register(uname, pwd){
     let pt = hex2buf(pwd);
     var nums = pre_init_res("./user_meta.dat", 2, pt, uname);
     Module._free(pt);
+    if(!check_blocks(nums)) return;
     let node = get_node();
     block_upload("/cache/cache_" + 0, node, pwd);
     getnext_Beginner(1, nums, node, pwd);
 }
 function check_res_inf(){
     if(document.getElementById("res-uname").value == ""){
-        document.getElementById("res-mess").innerText = "请输入用户名！";
+        document.getElementById("res-mess").innerText = _t("请输入用户名！");
     }else if(document.getElementById("res-pwd-f").value.length < 8){
-        document.getElementById("res-mess").innerText = "请输入足够8位长度的密码！";
+        document.getElementById("res-mess").innerText = _t("请输入足够8位长度的密码！");
     }else if(document.getElementById("res-pwd-s").value != document.getElementById("res-pwd-f").value){
-        document.getElementById("res-mess").innerText = "两次密码不一致！";
+        document.getElementById("res-mess").innerText = _t("两次密码不一致！");
     }else{
          document.getElementById("res-mess").innerText = "";
          document.getElementById("loader").style.visibility = "visible";
-         document.getElementById("loader-inf").innerText = "正在进行注册信息校验... ...";
+         document.getElementById("loader-inf").innerText = _t("正在进行注册信息校验... ...");
          get_register();
     }
 }
@@ -303,12 +333,28 @@ function select_node(nodes_inf, nums, Beginner){
         }
     }
 }
+// str is plain text, or {key, args} for an entry that follows the UI language.
 function add_runinf(str){
     runinf = document.getElementById("run-inf-box");
-    if(runinf != null){
-        runinf.innerText += "\n" + str;
-        runinf.scrollTop = runinf.scrollHeight;
-    }
+    if(runinf == null) return;
+    let live = (str !== null && typeof str === "object") ? str : null;
+    if(live) str = _t(live.key, live.args);
+    let now = new Date();
+    let pad = function (n){ return String(n).padStart(2, "0"); };
+    let line = document.createElement("div");
+    let level = /失败|错误|不存在|error|fail|not found/i.test(str) ? " err" : (/成功|完成|就绪|complete|success|ready|done/i.test(str) ? " ok" : "");
+    line.className = "log-line" + level;
+    let time = document.createElement("time");
+    time.innerText = pad(now.getHours()) + ":" + pad(now.getMinutes()) + ":" + pad(now.getSeconds());
+    time.title = now.toLocaleString();
+    let text = document.createElement("span");
+    if(live) i18n_el(text, live.key, live.args);
+    else text.innerText = str;
+    line.appendChild(time);
+    line.appendChild(text);
+    runinf.appendChild(line);
+    while(runinf.childNodes.length > 500) runinf.removeChild(runinf.firstChild);
+    runinf.scrollTop = runinf.scrollHeight;
 }
 function store_inf_reset() {
     Rate = 0.2;
@@ -319,16 +365,16 @@ function store_inf_reset() {
 function getnext_Beginner(idx, nums, Beginner, mask, flag=true){
     console.log("line 163 get_next:", Beginner, idx, nums);
     if(idx == nums && flag) {
-        document.getElementById("loader-inf").innerText = "完成注册信息同步，正在进行系统初始化... ...";
+        document.getElementById("loader-inf").innerText = _t("完成注册信息同步，正在进行系统初始化... ...");
         disk_init();
         store_inf_reset();
         return Promise.resolve();
     }else if(idx == nums){
         store_inf_reset();
-        add_runinf("文件上传完成!");
+        add_runinf(_t("文件上传完成!"));
         return Promise.resolve();
     }
-    add_runinf("竞选新存储节点" + (idx + 1) + "中... ...");
+    add_runinf(_t("竞选新存储节点") + (idx + 1) + _t("中... ..."));
     let block_inf = Module.FS.stat("/cache/cache_" + idx);
     let block_size = block_inf.size;
     console.log("line 167 res", Beginner);
@@ -357,7 +403,7 @@ function getnext_Beginner(idx, nums, Beginner, mask, flag=true){
                         return;
                     }
                     console.log("line 182 /cache/cache_" + idx);
-                    add_runinf("竞选新存储节点为" + node);
+                    add_runinf(_t("竞选新存储节点为") + node);
                     block_upload("/cache/cache_" + idx, node, mask);
                     getnext_Beginner(idx+1, nums, node, mask, flag).then(resolve, reject);
                 },
@@ -366,7 +412,7 @@ function getnext_Beginner(idx, nums, Beginner, mask, flag=true){
                 }
             })
       }).catch(function (error){
-            alert("发生错误，错误代码: NBeginner-0x01.\ninf: " + error);
+            alert(_t("发生错误，错误代码: ") + "NBeginner-0x01.\ninf: " + error);
             reject(error);
         })
     })
@@ -375,26 +421,26 @@ function rate_adjust(){
     Rate = Math.min(Rate+0.1, 1);
 }
 function register_switch(){
-    document.getElementById("mess-title").innerText = add_spaces("欢迎使用海纳存储！");
+    document.getElementById("mess-title").innerText = add_spaces(_t("欢迎使用海纳存储！"));
     document.getElementById("inf").style.color = "white";
     let butsc = document.getElementById("mess-button");
     clear_children("mess-button");
-    butsc.appendChild(create_button("mess-res-com", "mess-bt", "注册"));
-    butsc.appendChild(create_button("mess-res-cancel", "mess-bt", "取消"));
+    butsc.appendChild(create_button("mess-res-com", "mess-bt", _t("注册")));
+    butsc.appendChild(create_button("mess-res-cancel", "mess-bt", _t("取消")));
     clear_children("mess-content");
 
     let box = document.getElementById("mess-content");
     let outer = create_div("", "res-outer");
     let temp = create_div("", "res-bts");
-    temp.appendChild(create_text("", "", " 用户名 "));
+    temp.appendChild(create_text("", "", _t(" 用户名 ")));
     temp.appendChild(create_button("res-uname", "res-inp", "", "text"));
     outer.appendChild(temp);
     temp = create_div("", "res-bts");
-    temp.appendChild(create_text("", "", " 密 码 "));
+    temp.appendChild(create_text("", "", _t(" 密 码 ")));
     temp.appendChild(create_button("res-pwd-f", "res-inp", "", "password"));
     outer.appendChild(temp);
     temp = create_div("", "res-bts");
-    temp.appendChild(create_text("", "", "确认密码"));
+    temp.appendChild(create_text("", "", _t("确认密码")));
     temp.appendChild(create_button("res-pwd-s", "res-inp", "", "password"));
     outer.appendChild(temp);
     temp = create_text("res-mess", "res-mess", "");
@@ -420,18 +466,18 @@ function login_status(){
     uname = document.getElementById("user-name").value;
     pwd = document.getElementById("pwd").value;
     if(uname == ""){
-        set_messs_box("提示", "请输入用户名后再继续操作！");
+        set_messs_box(_t("提示"), _t("请输入用户名后再继续操作！"));
         return;
     }
     if(pwd == ""){
-        set_messs_box("提示", "请输入密码后再继续操作！");
+        set_messs_box(_t("提示"), _t("请输入密码后再继续操作！"));
         return;
     }else if(pwd.length < 8){
-        set_messs_box("提示", "密码长度需要8位字符，请检查！");
+        set_messs_box(_t("提示"), _t("密码长度需要8位字符，请检查！"));
         return;
     }
     document.getElementById("loader").style.visibility = "visible";
-    document.getElementById("loader-inf").innerText = "正在获取身份信息... ...";
+    document.getElementById("loader-inf").innerText = _t("正在获取身份信息... ...");
     $.ajax({
         url: "/checkblock/",
         type: "POST",
@@ -444,9 +490,9 @@ function login_status(){
             console.log(res);
             if(res.code == 0){
                 document.getElementById("loader").style.visibility = "hidden";
-                set_messs_box("错误", "该用户不存在!");
+                set_messs_box(_t("错误"), _t("该用户不存在!"));
             }else if(res.code == 1){
-                 document.getElementById("loader-inf").innerText = "正在解析数据存储结构... ...";
+                 document.getElementById("loader-inf").innerText = _t("正在解析数据存储结构... ...");
                  user_mask = sm3(pwd);
                  let header = sm3(uname);
                  dire_times[header] = 0;
@@ -488,6 +534,7 @@ function get_pointer_domain(path, mask){
         else if(i == 1){res.cur = value.toUpperCase()}
         else {res.next = value.toUpperCase()}
     }
+    Module._free(ptr);
     return res;
 }
 function clear_downloads(path="/downloads"){
@@ -514,9 +561,12 @@ function create_blob_xhr(){
     }
     return xhr;
 }
+// SM3 of each file being downloaded, from user meta, keyed by its first block.
+var expected_hash = {};
 function file_download(fileinf){
+    expected_hash[fileinf.first] = fileinf.hash;
     document.getElementById("loader").style.visibility = "visible";
-    document.getElementById("loader-inf").innerText = "正在下载文件" + fileinf.name + "... ...";
+    document.getElementById("loader-inf").innerText = _t("正在下载文件") + fileinf.name + "... ...";
     console.log(fileinf.first, fileinf.header_loc, fileinf.mask, "get_file", "./" + fileinf.name);
     get_chain(fileinf.first, fileinf.header_loc, fileinf.mask, "get_file", "./" + fileinf.name);
 }
@@ -540,8 +590,17 @@ function methods_switch(header, mask, method, filename, downpath){
         re = new recovery(header, mask, true, filename, downpath)
     }
     if(!re.start()){
-        set_messs_box("错误", "数据链重构发生错误，数据错误！错误代码: 0x01REB");
+        document.getElementById("loader").style.visibility = "hidden";
+        set_messs_box(_t("错误"), _t("数据链重构或解密失败！错误代码: 0x01REB"));
     }else if(method == "get_file"){
+        // The decrypted file must match the SM3 recorded in user meta.
+        let expected = expected_hash[header];
+        delete expected_hash[header];
+        if(expected && sm3_file(filename) !== expected){
+            document.getElementById("loader").style.visibility = "hidden";
+            set_messs_box(_t("错误"), _t("文件校验失败，数据已损坏！错误代码: 0x02SM3"));
+            return;
+        }
         transfer2loc(filename);
     }else{
         login_init();
@@ -551,12 +610,15 @@ function chain_error(header, error){
     console.log("chain error", header, error);
     if(chain_failed[header]) return;
     chain_failed[header] = true;
+    // A failed password change must not leave the new mask queued.
+    pending_user_mask = null;
+    on_meta_saved = null;
     document.getElementById("loader").style.visibility = "hidden";
-    add_runinf("数据块获取失败: " + (error || "数据块不存在"));
-    set_messs_box("错误", "数据链获取失败，请检查网络或节点状态！");
+    add_runinf(_t("数据块获取失败: ") + (error || _t("数据块不存在")));
+    set_messs_box(_t("错误"), _t("数据链获取失败，请检查网络或节点状态！"));
 }
 function download_block(url, block, token, header, flag, loc, mask, method, filename, downpath="/downloads"){
-    add_runinf("正在下载数据块" + block);
+    add_runinf(_t("正在下载数据块") + block);
     if(check_downloaded(header, block)){
         downloads[header].push(block);
         var data = {
@@ -572,7 +634,7 @@ function download_block(url, block, token, header, flag, loc, mask, method, file
                 "csrfmiddlewaretoken": token,
             },
             success: function (data){
-                add_runinf("数据块" + block + "下载完成!")
+                add_runinf(_t("数据块") + block + _t("下载完成!"))
                 let reader = new FileReader();
                 reader.readAsArrayBuffer(data);
                 reader.onload = () => {
