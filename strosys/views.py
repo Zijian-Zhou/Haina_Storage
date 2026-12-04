@@ -6,9 +6,10 @@ import os
 import platform
 import random
 import threading
+import re
 import time
-import asyncio
 
+from django.db import IntegrityError
 from django.http import HttpResponse
 from django.http import JsonResponse
 from django.shortcuts import render
@@ -19,14 +20,22 @@ from HNS_DFS.cross_headers import get_token
 from HNS_DFS.settings import BASE_DIR, CACHE_LOC, SELF_NAME
 from strosys.models import Block_file_map, Nodes
 from strosys.sm3 import sm3
-import base64
 
 # Create your views here.
 MISTAKE_HASH = "0000000000000000000000000000000000000000000000000000000000000000"
+HASH_PATTERN = re.compile(r"^[0-9A-Fa-f]{64}$")
+# Page tokens are only used by the front end to query /checkblock/.
+PAGE_TOKEN_PATH = "/checkblock/"
 
 
 def error_response(code, message, status=400):
     return JsonResponse({"code": code, "mess": message}, status=status)
+
+
+def parse_number(value):
+    if isinstance(value, bool):
+        raise ValueError("boolean is not a number")
+    return float(value)
 
 
 def parse_post_data(request):
@@ -50,7 +59,7 @@ class test(View):
 class disk_test(View):
 
     def get(self, rerquest):
-        token = get_token(rerquest)
+        token = get_token(rerquest, PAGE_TOKEN_PATH)
         return render(rerquest, "pages/disk.html",
                       {"d_csrf_token": token, "test": [x for x in range(random.randint(1, 100))]})
 
@@ -61,7 +70,7 @@ class disk_test(View):
 class login(View):
 
     def get(self, request):
-        token = get_token(request)
+        token = get_token(request, PAGE_TOKEN_PATH)
         return render(request, "pages/login.html", {"d_csrf_token": token})
 
     def post(self, request):
@@ -199,13 +208,16 @@ class upload(View):
         if op_name == "get_token":
             token = get_token(request)
             return HttpResponse(json.dumps({"token": token}))
+        return error_response(-1, "Unknown operation", status=404)
 
     def post(self, request, op_name=""):
-        try:
-            res = json.loads(request.POST["data"])
-            code = res["code"]
-        except (KeyError, json.JSONDecodeError):
+        res = parse_post_data(request)
+        if not isinstance(res, dict):
             return error_response(-1, "Invalid request data")
+        try:
+            code = int(res["code"])
+        except (KeyError, TypeError, ValueError):
+            return error_response(-1, "Invalid operation code")
         """
             code: int # the block upload method
                 # value:
@@ -214,11 +226,19 @@ class upload(View):
                         # input param: token, check_sum
         """
         if code == 0:
+            execution_token = request.POST.get("execution-token")
+            if not execution_token:
+                return error_response(1, "Missing execution token")
+            file_path = None
             try:
                 # block = request.FILES.get('block')
                 sm3c = sm3()
                 block = json.loads(request.POST["block"])
                 block = block["block"]
+                # A Uint8Array is serialized as {"0": b0, "1": b1, ...}.
+                if isinstance(block, dict):
+                    block = [block[k] for k in sorted(block, key=int)]
+                block_bytes = bytes(block)
                 timestamp = time.localtime(time.time())
                 timestamp = str(timestamp) + str(random.randint(1, 0xFFFFFFFFFFFFFFFFFFFFFFF))
                 timestamp = sm3c.cal_sm3(timestamp)
@@ -229,9 +249,7 @@ class upload(View):
                 os.makedirs(CACHE_LOC, exist_ok=True)
                 file_path = os.path.join(CACHE_LOC, timestamp)
                 with open(file_path, "wb") as f:
-                    for i in block:
-                        f.write(block[i].to_bytes(1, byteorder='little', signed=False))
-                    f.close()
+                    f.write(block_bytes)
                 """
                     return: code (int)
                         # value:
@@ -239,12 +257,15 @@ class upload(View):
                             1: Process Damaged
                 """
             except (KeyError, json.JSONDecodeError, OSError, TypeError, ValueError) as e:
+                if file_path and os.path.isfile(file_path):
+                    os.remove(file_path)
                 return error_response(1, "Block transfer failed: %s" % e)
             get_hash = sm3().get_block_hash(file_path)
             try:
-                Block_file_map.objects.create(hash=get_hash, path=file_path, token=request.POST["execution-token"])
-            except KeyError:
-                return error_response(1, "Missing execution token")
+                Block_file_map.objects.create(hash=get_hash, path=file_path, token=execution_token)
+            except IntegrityError:
+                os.remove(file_path)
+                return error_response(1, "Block already exists", status=409)
             return HttpResponse(
                 json.dumps({"code": 0, "token": timestamp, "checksum": get_hash}))
         elif code == 1:
@@ -255,6 +276,10 @@ class upload(View):
                 get_hash = res["check_sum"]
             except KeyError:
                 return error_response(-1, "Missing check parameters")
+            # The token is the SM3 file name issued by the register step; never
+            # let it escape the cache directory.
+            if not isinstance(token, str) or not HASH_PATTERN.match(token):
+                return HttpResponse(json.dumps({"code": 2, "mess": "The token dose not exist !"}))
             file_path = os.path.join(CACHE_LOC, token)
             """
                 return: code (int)
@@ -304,16 +329,17 @@ class campaigm:
             recv_time = time.time()
             print("ans", ans)
             ans = json.loads(ans.content)
-        except (requests.RequestException, KeyError, json.JSONDecodeError):
-            return
-        if ans["acceptance"] == 1:
-            rtt = recv_time - start_time
+            if ans.get("acceptance") != 1:
+                return
             space = float(ans["space"]) / (1024 * 1024 * 1024)
-            if rtt < 1:
-                value = space * self.k
-            else:
-                value = self.k * space / rtt
-            self.res.append({"node": i.name, "value": value})
+        except (requests.RequestException, KeyError, TypeError, ValueError, AttributeError):
+            return
+        rtt = recv_time - start_time
+        if rtt < 1:
+            value = space * self.k
+        else:
+            value = self.k * space / rtt
+        self.res.append({"node": i.name, "value": value})
 
     def sort(self):
         return sorted(self.res, key=lambda item: item["value"], reverse=True)
@@ -353,20 +379,23 @@ class election(View):
                     1: participate in a election
         """
         if code == 0:
-            if "size" not in res:
-                return error_response(-1, "Missing election size")
+            try:
+                size = parse_number(res["size"])
+            except (KeyError, TypeError, ValueError):
+                return error_response(-1, "Missing or invalid election size")
             cmp = campaigm()
-            res = cmp.campaign(res["size"])
+            res = cmp.campaign(size)
             return HttpResponse(json.dumps(res))
         elif code == 1:
-            freespace = self.get_free_space_mb(CACHE_LOC)
             try:
-                size = res["size"]
-            except KeyError:
-                return error_response(-1, "Missing election size")
+                size = parse_number(res["size"])
+            except (KeyError, TypeError, ValueError):
+                return error_response(-1, "Missing or invalid election size")
+            freespace = self.get_free_space_mb(CACHE_LOC)
             if size < freespace:
                 return HttpResponse(json.dumps({"acceptance": 1, "space": freespace}))
             return HttpResponse(json.dumps({"acceptance": 0}))
+        return error_response(-1, "Unknown operation code")
 
     def get_free_space_mb(self, folder):
         if platform.system() == 'Windows':
@@ -393,6 +422,7 @@ class nodes(View):
         elif op_name == "get_token":
             token = get_token(request)
             return HttpResponse(json.dumps({"token": token}))
+        return error_response(-1, "Unknown operation", status=404)
 
     def post(self, request, op_name=""):
         res = parse_post_data(request)
@@ -422,8 +452,9 @@ class nodes(View):
                     cnt += 1
                 NF_HASH = sm3c.cal_sm3(json.dumps(res))
                 return HttpResponse(json.dumps({"code": 1, "NFH": NF_HASH}))
-            except:
+            except Exception:
                 return HttpResponse(json.dumps({"code": 0}))
+        return error_response(-1, "Unknown operation code")
 
 
 class download(View):
@@ -481,9 +512,12 @@ class delete_block(View):
             print("get in")
             try:
                 block = data["block"]
-                execution = sm3().cal_sm3(data["execution"])
+                execution = data["execution"]
             except KeyError:
                 return error_response(-1, "Missing delete parameters")
+            if not isinstance(block, str) or not isinstance(execution, str):
+                return error_response(-1, "Invalid delete parameters")
+            execution = sm3().cal_sm3(execution)
             cnt = 0;
             while execution == MISTAKE_HASH and cnt < 20:
                 execution = sm3().cal_sm3(data["execution"])

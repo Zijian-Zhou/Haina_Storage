@@ -37,6 +37,7 @@ CSRF_ALLOWED_CHARS = string.ascii_letters + string.digits
 CSRF_SESSION_KEY = '_csrftoken'
 MISTAKE_HASH = "0000000000000000000000000000000000000000000000000000000000000000"
 MAX_STORED_CSRF_TOKENS = 5000
+CSRF_TOKEN_PATTERN = re.compile(r'^[a-zA-Z0-9]{%d}$' % CSRF_TOKEN_LENGTH)
 
 
 def get_updated_csrf_trusted_origins():
@@ -86,7 +87,7 @@ def _get_new_csrf_token():
     return _mask_cipher_secret(_get_new_csrf_string())
 
 
-def get_token(request):
+def get_token(request, path=None):
     """
     Return the CSRF token required for a POST form. The token is an
     alphanumeric value. A new token is created if one is not already set.
@@ -95,6 +96,9 @@ def get_token(request):
     decorator and the CsrfViewMiddleware add a CSRF cookie and a 'Vary: Cookie'
     header to the outgoing response.  For this reason, you may need to use this
     function lazily, as is done by the csrf context processor.
+
+    ``path`` is the request path the token is valid for; it defaults to the
+    path of the current request.
     """
     value = _get_new_csrf_token()
     sm3c = sm3()
@@ -107,7 +111,7 @@ def get_token(request):
         ip = request.META.get("HTTP_X_FORWARDED_FOR")
     else:
         ip = request.META.get("REMOTE_ADDR")
-    Csrf_token.objects.create(value=value, hash=hash, loc=ip, path=request.path)
+    Csrf_token.objects.create(value=value, hash=hash, loc=ip, path=path or request.path)
     overflow = list(Csrf_token.objects.order_by("-id").values_list("id", flat=True)[MAX_STORED_CSRF_TOKENS:])
     if overflow:
         Csrf_token.objects.filter(id__in=overflow).delete()
@@ -359,6 +363,10 @@ class DynamicCsrfMiddleware(MiddlewareMixin):
                 request_csrf_token = request.META.get(settings.CSRF_HEADER_NAME, '')
                 if request_csrf_token == "":
                     return self._reject(request, REASON_BAD_TOKEN)
+
+            # Unmasking assumes a well-formed token; anything else would raise.
+            if not CSRF_TOKEN_PATTERN.match(request_csrf_token):
+                return self._reject(request, REASON_BAD_TOKEN)
 
             sm3c = sm3()
             cnt = 0

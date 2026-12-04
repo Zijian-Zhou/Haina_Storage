@@ -1,5 +1,6 @@
 var dire_times = {};
 var downloads = {};
+var chain_failed = {};
 var runinf = document.getElementById("run-inf-box");
 var user_mask = null;
 var user_token = null;
@@ -32,7 +33,7 @@ function sm3_file(path){
 }
 function add_spaces(mess, num=3){
     let ans = "", space = " ";
-    for(i=0;i<mess.length-1;i++){
+    for(let i=0;i<mess.length-1;i++){
         ans = ans.concat(mess[i], space.repeat(num));
     }
     return ans.concat(mess[mess.length-1]);
@@ -205,12 +206,13 @@ function block_upload(block, node, mask){
                     }
                 },
                 error: function (request, status, error){
-                    reject(error || status);
+                    add_runinf("数据块" + block + "上传失败: " + (error || status));
+                    set_messs_box("错 误", "传输出错，错误代码UP-0x01");
                 }
             })
     })
     .catch(function (error){
-        alert("发生错误，错误代码: UP-0x01.\ninf: ", error);
+        alert("发生错误，错误代码: UP-0x01.\ninf: " + error);
     })
 }
 function get_node(){
@@ -357,13 +359,15 @@ function getnext_Beginner(idx, nums, Beginner, mask, flag=true){
                     console.log("line 182 /cache/cache_" + idx);
                     add_runinf("竞选新存储节点为" + node);
                     block_upload("/cache/cache_" + idx, node, mask);
-                    getnext_Beginner(idx+1, nums, node, mask, flag).then(() => {
-                        resolve();
-                    });
+                    getnext_Beginner(idx+1, nums, node, mask, flag).then(resolve, reject);
+                },
+                error: function (request, status, error){
+                    reject(error || status);
                 }
             })
       }).catch(function (error){
-            alert("发生错误，错误代码: NBeginner-0x01.\ninf: ", error);
+            alert("发生错误，错误代码: NBeginner-0x01.\ninf: " + error);
+            reject(error);
         })
     })
 }
@@ -543,6 +547,14 @@ function methods_switch(header, mask, method, filename, downpath){
         login_init();
     }
 }
+function chain_error(header, error){
+    console.log("chain error", header, error);
+    if(chain_failed[header]) return;
+    chain_failed[header] = true;
+    document.getElementById("loader").style.visibility = "hidden";
+    add_runinf("数据块获取失败: " + (error || "数据块不存在"));
+    set_messs_box("错误", "数据链获取失败，请检查网络或节点状态！");
+}
 function download_block(url, block, token, header, flag, loc, mask, method, filename, downpath="/downloads"){
     add_runinf("正在下载数据块" + block);
     if(check_downloaded(header, block)){
@@ -571,7 +583,9 @@ function download_block(url, block, token, header, flag, loc, mask, method, file
                         let next_dir = new Worker("/static/js/bi_directions.js");
                         next_dir.postMessage({header: header, block: res.next, flag: 1, node: loc})
                         next_dir.onmessage = e => {
-                            if(e.data.code == 1){
+                            if(e.data.code == 0){
+                                chain_error(header, e.data.error);
+                            }else if(e.data.code == 1){
                                 download_block(e.data.url, e.data.block, e.data.token, header, 1, loc, mask, method,filename,downpath);
                             }else if(e.data.code == 2){
                             console.log("diretimes 443 ", dire_times[header]);
@@ -590,7 +604,9 @@ function download_block(url, block, token, header, flag, loc, mask, method, file
                         let pre_dir = new Worker("/static/js/bi_directions.js");
                         pre_dir.postMessage({header: header, block: res.pre, flag: 0, node: loc})
                         pre_dir.onmessage = e => {
-                            if(e.data.code == 1){
+                            if(e.data.code == 0){
+                                chain_error(header, e.data.error);
+                            }else if(e.data.code == 1){
                                 download_block(e.data.url, e.data.block, e.data.token, header, 0, loc, mask, method, filename,downpath);
                             }else if(e.data.code == 2){
                             console.log("diretimes 461 ", dire_times[header]);
@@ -607,6 +623,9 @@ function download_block(url, block, token, header, flag, loc, mask, method, file
                         }
                     }
                 }
+            },
+            error: function (request, status, error){
+                chain_error(header, error || status);
             }
         }
         $.ajax(data);
@@ -624,6 +643,7 @@ function download_block(url, block, token, header, flag, loc, mask, method, file
 function get_chain(header, loc, mask, method="res", filename="./user_meta.dat", downpath="/downloads"){
     downloads[header] = [];
     dire_times[header] = 0;
+    chain_failed[header] = false;
     get_check_token("http://"+loc+"/download/", "").then(function (check_token){
         var data = {
             url: "http://"+loc+"/download/",
@@ -652,7 +672,9 @@ function get_chain(header, loc, mask, method="res", filename="./user_meta.dat", 
                     let pre_dir = new Worker("/static/js/bi_directions.js");
                     pre_dir.postMessage({header: header, block: res.pre, flag: 0, node: loc})
                     next_dir.onmessage = e => {
-                        if(e.data.code == 1){
+                        if(e.data.code == 0){
+                            chain_error(header, e.data.error);
+                        }else if(e.data.code == 1){
                             download_block(e.data.url, e.data.block, e.data.token, header, 1, loc, mask, method, filename, downpath);
                         }else if(e.data.code == 2){
                             console.log("diretimes 509 ", dire_times.header);
@@ -668,7 +690,9 @@ function get_chain(header, loc, mask, method="res", filename="./user_meta.dat", 
                         console.log("后向解析结果:", e);
                     }
                     pre_dir.onmessage = e => {
-                        if(e.data.code == 1){
+                        if(e.data.code == 0){
+                            chain_error(header, e.data.error);
+                        }else if(e.data.code == 1){
                             download_block(e.data.url, e.data.block, e.data.token, header, 0, loc, mask, method, filename,downpath);
                         }else if(e.data.code == 2){
                             console.log("diretimes 524 ", dire_times[header]);
@@ -684,8 +708,13 @@ function get_chain(header, loc, mask, method="res", filename="./user_meta.dat", 
                         console.log("前向解析结果:", e);
                     }
                 }
+            },
+            error: function (request, status, error){
+                chain_error(header, error || status);
             }
         }
         $.ajax(data);
+    }).catch(function (error){
+        chain_error(header, error);
     })
 }

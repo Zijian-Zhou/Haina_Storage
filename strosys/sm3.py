@@ -18,7 +18,8 @@ class sm3:
         while self.is_used(path):
             print("the file %s is using..." % path)
         """
-        path = create_string_buffer(path.encode(), len(path))
+        # NUL-terminated, and sized in bytes rather than characters.
+        path = create_string_buffer(path.encode())
         #buf = (c_char * 32)()
         buf = create_string_buffer(32)
         # flag = self.sm3dll.sm3_file(path, byref(buf))
@@ -30,8 +31,9 @@ class sm3:
     def cal_sm3(self, buf):
         #output = (c_char * 32)()
         output = create_string_buffer(32)
-        inp = create_string_buffer(buf.encode(), len(buf))
-        self.sm3dll.sm3(inp, len(buf), output)
+        data = buf.encode()
+        inp = create_string_buffer(data)
+        self.sm3dll.sm3(inp, len(data), output)
         output = output[:32]
         return output.hex().upper()
         #return self.return_res(output)
