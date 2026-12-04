@@ -1,0 +1,15 @@
+.git
+.gitignore
+.dockerignore
+.env
+**/__pycache__
+**/*.py[cod]
+db.sqlite3
+cache/
+blocks/
+.idea/
+.vscode/
+docker-compose.yml
+# Prebuilt native libraries; the image compiles its own from strosys/native/sm3.c
+strosys/native/*.so
+strosys/native/*.dll

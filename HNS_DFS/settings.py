@@ -16,16 +16,20 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent.parent
 BLOCKS_LOC = os.path.join(BASE_DIR, "blocks")
 CACHE_LOC = os.path.join(BASE_DIR, "cache")
-SELF_NAME = "192.168.31.158:8000"
+# This node's own "host:port", as recorded in the strosys_nodes table.
+SELF_NAME = os.environ.get("HNS_SELF_NAME", "192.168.31.158:8000")
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/3.2/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-&smotir)k)-u7=$(slk+4trce^r-+-ng0r-j3%s6^it9)%1ulo'
+SECRET_KEY = os.environ.get(
+    "DJANGO_SECRET_KEY",
+    'django-insecure-&smotir)k)-u7=$(slk+4trce^r-+-ng0r-j3%s6^it9)%1ulo',
+)
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+DEBUG = os.environ.get("DJANGO_DEBUG", "1").lower() in ("1", "true", "yes")
 
 ALLOWED_HOSTS = ["*", ]
 
@@ -110,11 +114,11 @@ WSGI_APPLICATION = 'HNS_DFS.wsgi.application'
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.mysql',
-        'NAME': 'hns',
-        'HOST': '127.0.0.1',
-        'PORT': 3306,
-        'USER': 'root',
-        'PASSWORD': 'root',
+        'NAME': os.environ.get("HNS_DB_NAME", "hns"),
+        'HOST': os.environ.get("HNS_DB_HOST", "127.0.0.1"),
+        'PORT': int(os.environ.get("HNS_DB_PORT", "3306")),
+        'USER': os.environ.get("HNS_DB_USER", "root"),
+        'PASSWORD': os.environ.get("HNS_DB_PASSWORD", "root"),
     }
 }
 

@@ -1,0 +1,44 @@
+services:
+  db:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${HNS_DB_NAME:-hns}
+      MYSQL_ROOT_PASSWORD: ${HNS_DB_PASSWORD:-root}
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  web:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${HNS_PORT:-8000}:8000"
+    environment:
+      HNS_DB_HOST: db
+      HNS_DB_PORT: 3306
+      HNS_DB_NAME: ${HNS_DB_NAME:-hns}
+      HNS_DB_USER: root
+      HNS_DB_PASSWORD: ${HNS_DB_PASSWORD:-root}
+      # Address browsers and other nodes use to reach this node.
+      HNS_SELF_NAME: ${HNS_SELF_NAME:-localhost:8000}
+      # All storage nodes (comma-separated host:port), registered at startup.
+      HNS_NODES: ${HNS_NODES:-localhost:8000}
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-change-me}
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-1}
+    volumes:
+      - hns-blocks:/app/blocks
+      - hns-cache:/app/cache
+
+volumes:
+  mysql-data:
+  hns-blocks:
+  hns-cache:
